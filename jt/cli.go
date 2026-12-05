@@ -78,7 +78,7 @@ func rootCmd() *cobra.Command {
 		tuiCmd(), listCmd(), jsonCmd(), statusCmd(), showCmd(), evoCmd(), tipCmd(), uiCmd(),
 		startCmd(), finishCmd(), doneCmd(), blockCmd(), verifyCmd(),
 		newCmd(), setCmd(), needsCmd(), deferCmd(), decideCmd(), reopenCmd(), stripCmd(),
-		nextCmd(), briefCmd(), checkCmd(), reapCmd(), laneCmd(), landCmd(), grindCmd(), installCmd(),
+		nextCmd(), briefCmd(), checkCmd(), reapCmd(), laneCmd(), landCmd(), installCmd(),
 	} {
 		root.AddCommand(c)
 	}
@@ -201,6 +201,10 @@ func report(res *core.Result, err error) error {
 func printVerify(r *core.VerifyReport) {
 	if jsonOut {
 		printJSON(r)
+		return
+	}
+	if r.Cached {
+		fmt.Printf("jt: verify already passed on this tree: %s\n", r.Command)
 		return
 	}
 	if r.OK {
@@ -620,15 +624,19 @@ func blockCmd() *cobra.Command {
 
 func verifyCmd() *cobra.Command {
 	var set string
+	var force bool
 	c := group("work", &cobra.Command{
 		Use:   "verify",
 		Short: "run the repo's verify command, reporting only pass or the failure tail",
-		Args:  cobra.NoArgs,
+		Long: `Run jt.verify at the workspace root, reporting only pass or the failure tail.
+A tree that already passed (same parents, same diff) isn't run again, so verifying
+before "jt finish" costs nothing extra; --force runs it anyway.`,
+		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			if set != "" {
 				return repo.SetConfig("jt.verify", set)
 			}
-			rep, err := repo.Verify()
+			rep, err := repo.Verify(force)
 			if err != nil {
 				return err
 			}
@@ -640,6 +648,7 @@ func verifyCmd() *cobra.Command {
 		},
 	})
 	c.Flags().StringVar(&set, "set", "", "store the command in this repo's jj config (jt.verify)")
+	c.Flags().BoolVar(&force, "force", false, "run even if this tree already passed")
 	return c
 }
 

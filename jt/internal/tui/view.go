@@ -287,7 +287,11 @@ func (m *Model) viewBoard() string {
 			body = append(body, left[i]+right[i])
 		}
 	}
-	lines := append([]string{fit(m.header(), m.w), fit(m.filterBar(), m.w)}, body...)
+	bar := m.filterBar()
+	if len(m.focus) > 0 {
+		bar = m.crumbs()
+	}
+	lines := append([]string{fit(m.header(), m.w), fit(bar, m.w)}, body...)
 	for len(lines) < m.h-1 {
 		lines = append(lines, "")
 	}
@@ -369,6 +373,9 @@ func (m *Model) footer() string {
 	if f := m.flashLine(); f != "" {
 		return f
 	}
+	if len(m.focus) > 0 {
+		return " " + m.help.ShortHelpView(keys.depsHelp())
+	}
 	t := m.current()
 	return " " + m.help.ShortHelpView(keys.shortHelp(t != nil && t.Status == "testing"))
 }
@@ -377,6 +384,9 @@ func (m *Model) listPane(w, h int) []string {
 	title := boldStyle.Render("Tree")
 	if m.lanes {
 		title = boldStyle.Render("Lanes")
+	}
+	if t := m.focused(); t != nil {
+		title = boldStyle.Render("Subtasks") + dimStyle.Render(" "+ratio(allDeps(m.board, t))+" finished")
 	}
 	var body []string
 	if len(m.list.Items()) == 0 {
@@ -498,6 +508,8 @@ func rowLine(r row, selected bool, w int) string {
 		mark = "!orphaned"
 	case t.Status == "doing" && len(t.Workspaces) > 0:
 		mark = "@" + strings.Join(t.Workspaces, ",")
+	case r.progress != "":
+		mark = r.progress
 	case t.Needs != "":
 		mark = fmt.Sprintf("⇢%d", len(t.NeedsList()))
 	case len(t.Collides) > 0:
@@ -664,6 +676,7 @@ func (m *Model) detailLines(t *core.Task, w int) []string {
 	if d, n := core.Checklist(t.Msg.Detail); n > 0 {
 		field("checklist", m.bar.ViewAs(float64(d)/float64(n))+fmt.Sprintf(" %d/%d", d, n))
 	}
+	field("filed", timeStyle.Render(t.Filed))
 	field("updated", timeStyle.Render(t.Updated))
 	if t.Msg.Detail != "" {
 		out = append(out, "")

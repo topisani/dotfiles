@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -62,7 +63,7 @@ func drive(t *testing.T, m *Model, cmd tea.Cmd) {
 		return
 	}
 	switch msg.(type) {
-	case boardMsg, actionMsg, linesMsg, graphMsg:
+	case boardMsg, statsMsg, actionMsg, linesMsg, graphMsg:
 		_, next := m.Update(msg)
 		drive(t, m, next)
 	case tea.BatchMsg:
@@ -306,5 +307,54 @@ func TestDecideFlow(t *testing.T) {
 	}
 	if !strings.Contains(m.View().Content, "Nothing waiting") {
 		t.Errorf("queue not drained: %q", m.View().Content)
+	}
+}
+
+// An epic's subtasks are its blockers: T lays them out under it, folded.
+func TestDependencyView(t *testing.T) {
+	r := scratch(t)
+	add := func(summary string, needs ...string) string {
+		res, err := r.New(core.NewOpts{Summary: summary, Blockers: needs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Task.ID
+	}
+	first := add("first")
+	second := add("second", first)
+	epic := add("epic", first, second)
+
+	m := newModel(r, ScreenBoard, "builtin_log_compact")
+	m.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
+	load(t, m)
+	m.selected = epic
+	m.rebuild()
+	shown := func() (ids []string) {
+		for _, it := range m.list.Items() {
+			ids = append(ids, it.(row).task.ID)
+		}
+		return
+	}
+	check := func(sel string, want ...string) {
+		t.Helper()
+		if got := shown(); !slices.Equal(got, want) || m.current().ID != sel {
+			t.Errorf("rows %v selected %s, want %v selected %s", got, m.current().ID, want, sel)
+		}
+	}
+	press(t, m, "T")
+	check(epic, epic, first, second)
+	press(t, m, "j", "j", "l") // unfold second
+	check(second, epic, first, second, first)
+	press(t, m, "l", "h") // into it, back to its parent
+	check(second, epic, first, second, first)
+	press(t, m, "h") // fold
+	check(second, epic, first, second)
+	press(t, m, "T")
+	check(second, second, first)
+	press(t, m, "esc")
+	check(second, epic, first, second)
+	press(t, m, "esc")
+	if len(m.focus) != 0 || m.current().ID != epic {
+		t.Errorf("esc: focus %v selected %s", m.focus, m.current().ID)
 	}
 }

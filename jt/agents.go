@@ -2,16 +2,13 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -178,14 +175,36 @@ for a person, since a third worker won't fix whatever's wrong. Exit 2 if any did
 }
 
 func laneCmd() *cobra.Command {
-	return group("run", &cobra.Command{
-		Use:   "lane <name>",
-		Short: "print a named worker workspace's path, creating it if needed",
-		Long: `Print the path of a named workspace, creating it beside the repo if needed and
-running jt.setup there once (set with: jj config set --repo jt.setup "<cmd>").
-Workers run in a lane so "jt start" never seizes the @ someone else works from.`,
-		Args: cobra.ExactArgs(1),
+	var free int
+	c := group("run", &cobra.Command{
+		Use:   "lane <name> | --free N",
+		Short: "print a worker workspace's path, creating it if needed; --free: N idle pool lanes",
+		Long: `Print the path of a named workspace, creating it under jt.lane-dir (default
+$XDG_DATA_HOME/jt/lanes/<repo>) if needed and running jt.setup there once (set
+with: jj config set --repo jt.setup "<cmd>"). Workers run in a lane so "jt start"
+never seizes the @ someone else works from.
+
+--free N prints N pool lane names (w1, w2, ...) no active task holds, existing
+ones first: a reused lane keeps its setup and build, a new one pays for both.`,
+		Args: func(c *cobra.Command, args []string) error {
+			if free > 0 {
+				return cobra.NoArgs(c, args)
+			}
+			return cobra.ExactArgs(1)(c, args)
+		},
 		RunE: func(_ *cobra.Command, args []string) error {
+			if free > 0 {
+				b, err := repo.Load()
+				if err != nil {
+					return err
+				}
+				names := b.FreeLanes(free)
+				if jsonOut {
+					return printJSON(names)
+				}
+				fmt.Println(strings.Join(names, "\n"))
+				return nil
+			}
 			path, created, err := repo.Lane(args[0])
 			if err != nil {
 				return err
@@ -197,6 +216,8 @@ Workers run in a lane so "jt start" never seizes the @ someone else works from.`
 			return nil
 		},
 	})
+	c.Flags().IntVar(&free, "free", 0, "print this many idle pool lane names")
+	return c
 }
 
 func landCmd() *cobra.Command {
@@ -235,198 +256,6 @@ advances. Stops with exit 1 at the first conflict. Clean is only textual, so run
 	c.Flags().BoolVar(&force, "force", false, "land an unfinished task")
 	c.Flags().BoolVar(&all, "all", false, "every finished task not yet in the line")
 	return c
-}
-
-// ---------------------------------------------------------------- grind
-
-// grindCmd runs batches unattended, one fresh `claude -p` per batch. The point is
-// the process boundary: a slash command can't clear its own context, so a long run
-// inside one session pays for every earlier batch on every later turn. The loop
-// itself only decides *whether* another batch should run, from the board, which
-// costs no context at all.
-func grindCmd() *cobra.Command {
-	var o grindOpts
-	c := group("run", &cobra.Command{
-		Use:   "grind [focus...]",
-		Short: "work batches unattended: one fresh claude -p per batch",
-		Long: `Run batches of tasks unattended. Each round is a fresh "claude -p" running a slash
-command (default /jt:burst), so context starts at zero every batch.
-
-Stops when nothing is ready, the round cap is hit, the board stops changing, claude
-exits nonzero, or a task leaks twice. Refuses the default workspace unless --here:
-"jt start" would seize the @ you work from.`,
-		RunE: func(_ *cobra.Command, args []string) error {
-			o.focus = strings.Join(args, " ")
-			return runGrind(o)
-		},
-	})
-	f := c.Flags()
-	f.IntVarP(&o.rounds, "rounds", "r", 10, "max batches")
-	f.StringVarP(&o.dir, "dir", "C", "", "workspace to run in")
-	f.StringVar(&o.lane, "lane", "", "named workspace to run in, created if needed")
-	f.StringVar(&o.model, "model", "", "model per batch")
-	f.StringVar(&o.budget, "budget", "", "per-round spend cap in USD")
-	f.StringVar(&o.command, "command", "/jt:burst", "slash command per batch")
-	f.StringVar(&o.logdir, "log", "", "log dir (default $XDG_STATE_HOME/jt/grind)")
-	f.BoolVar(&o.here, "here", false, "allow the default workspace")
-	f.BoolVarP(&o.dry, "dry-run", "n", false, "show what would run")
-	c.RegisterFlagCompletionFunc("model", fixed("fable", "opus", "sonnet", "haiku"))
-	return c
-}
-
-type grindOpts struct {
-	rounds                                    int
-	dir, lane, model, budget, command, logdir string
-	focus                                     string
-	here, dry                                 bool
-}
-
-func boardHash(b *core.Board) string {
-	var rows []string
-	for _, t := range b.Tasks {
-		rows = append(rows, t.ID+":"+t.Status)
-	}
-	sort.Strings(rows)
-	return strings.Join(rows, ",")
-}
-
-func runGrind(o grindOpts) error {
-	if _, err := exec.LookPath("claude"); err != nil {
-		return errors.New("claude is not on PATH")
-	}
-	r := repo
-	if o.lane != "" {
-		path, _, err := r.Lane(o.lane)
-		if err != nil {
-			return err
-		}
-		o.dir = path
-	}
-	if o.dir != "" {
-		r = core.Repo{Dir: o.dir}
-	}
-	root, err := r.Root()
-	if err != nil {
-		return errors.New("not in a jj workspace")
-	}
-	r = core.Repo{Dir: root}
-	// A secondary workspace stores .jj/repo as a file pointing at the store; the
-	// default workspace has it as a directory.
-	if fi, err := os.Stat(filepath.Join(root, ".jj", "repo")); err == nil && fi.IsDir() && !o.here {
-		return fmt.Errorf("refusing to grind in the default workspace (%s): `jt start` would seize the @ you work from.\n  Use --lane <name>, -C <path>, or --here if you really mean this one", root)
-	}
-	logdir := o.logdir
-	if logdir == "" {
-		logdir = core.StateDir("grind")
-	}
-	stamp := time.Now().Format("20060102-150405")
-	args := []string{"-p", "--output-format", "json", "--permission-mode", "bypassPermissions",
-		// Deploying is the user's call, always: never a side effect of an unattended run.
-		"--disallowedTools", "Bash(just deploy:*)"}
-	if o.model != "" {
-		args = append(args, "--model", o.model)
-	}
-	if o.budget != "" {
-		args = append(args, "--max-budget-usd", o.budget)
-	}
-	prompt := o.command
-	if o.focus != "" {
-		prompt += " " + o.focus
-	}
-	args = append(args, prompt)
-	readyCount := func(b *core.Board) int {
-		picks, _ := b.Next(core.NextOpts{Focus: o.focus})
-		return len(picks)
-	}
-	if o.dry {
-		b, err := r.Load()
-		if err != nil {
-			return err
-		}
-		fmt.Printf("workspace: %s\nrounds:    %d\nlogs:      %s/%s-r<N>.json\nper round: claude %s\nready now: %d\n",
-			root, o.rounds, logdir, stamp, strings.Join(args, " "), readyCount(b))
-		return nil
-	}
-	if err := os.MkdirAll(logdir, 0o755); err != nil {
-		return err
-	}
-	total, ran, stall, lastHash := 0.0, 0, 0, ""
-	finish := func() error {
-		tip, _ := r.Tip("")
-		fmt.Printf("jt grind: spent $%.4f across %d round(s); tip %s\n", total, ran, tip)
-		fmt.Println("jt grind: `jt land --all` from your own workspace brings the work over")
-		return nil
-	}
-	for round := 1; round <= o.rounds; round++ {
-		b, err := r.Load()
-		if err != nil {
-			return err
-		}
-		ready := readyCount(b)
-		if ready == 0 {
-			fmt.Printf("jt grind: nothing ready, stopping after %d round(s)\n", round-1)
-			for _, t := range b.Tasks {
-				if t.Status == "blocked" || t.Status == "testing" {
-					fmt.Println(taskLine(t))
-				}
-			}
-			return finish()
-		}
-		fmt.Printf("── round %d/%d, %d ready, %s\n", round, o.rounds, ready, time.Now().Format("15:04"))
-		logPath := filepath.Join(logdir, fmt.Sprintf("%s-r%d.json", stamp, round))
-		var out bytes.Buffer
-		cmd := exec.Command("claude", args...)
-		cmd.Dir = root
-		cmd.Stdout, cmd.Stderr = &out, &out
-		runErr := cmd.Run()
-		os.WriteFile(logPath, out.Bytes(), 0o644)
-		if runErr != nil {
-			fmt.Printf("jt grind: claude failed (%v), stopping (log: %s)\n", runErr, logPath)
-			return finish()
-		}
-		ran++
-		var res struct {
-			Cost   float64 `json:"total_cost_usd"`
-			Result string  `json:"result"`
-		}
-		json.Unmarshal(out.Bytes(), &res)
-		total += res.Cost
-		fmt.Printf("   done, $%.4f (run total $%.4f), %s\n", res.Cost, total, logPath)
-		lines := strings.Split(res.Result, "\n")
-		if len(lines) > 20 {
-			lines = lines[:20]
-		}
-		for _, l := range lines {
-			fmt.Println("   " + l)
-		}
-		reaped, err := r.Reap(nil, true)
-		if err != nil {
-			return err
-		}
-		for _, rp := range reaped {
-			fmt.Printf("   reap: %s %s (worker didn't close it out)\n", rp.ID, rp.Action)
-			if rp.Action == "escalated" {
-				fmt.Printf("jt grind: %s leaked twice, stopping: it needs a look\n", rp.ID)
-				finish()
-				return exitError{1}
-			}
-		}
-		b, err = r.Load()
-		if err != nil {
-			return err
-		}
-		if h := boardHash(b); h == lastHash {
-			stall++
-			if stall >= 2 {
-				fmt.Println("jt grind: board unchanged for 2 rounds, stopping")
-				return finish()
-			}
-		} else {
-			stall, lastHash = 0, h
-		}
-	}
-	fmt.Printf("jt grind: hit the %d-round cap\n", o.rounds)
-	return finish()
 }
 
 // ---------------------------------------------------------------- install

@@ -14,7 +14,7 @@ $ARGUMENTS
 
 ## Your task
 
-Work **one** task with me in the design. This is the attended mode: I see and can redirect the approach before code exists. If I wanted it unsupervised I'd have said `/jt:burst`.
+Work **one** task with me in the design. This is the attended mode: I see and can redirect the approach before code exists. If I wanted it unsupervised I'd have said `/orchestrate`.
 
 `jt start <id>` claims it, rebases it onto the work tip, and makes it the working copy. It refuses tasks that can't be claimed. If it refuses or reports a conflict, tell me before continuing.
 

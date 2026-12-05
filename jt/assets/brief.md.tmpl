@@ -9,7 +9,7 @@
 
 You are a worker with one job: {{if gt (len .Tasks) 1}}these {{len .Tasks}} tasks, in order{{else}}this task{{end}}. Investigate, decide the approach, implement.
 {{if .Dir}}
-**Your workspace is `{{.Dir}}`. Begin every shell command with `cd {{.Dir}} && `**: your shell's directory may not carry over between calls, and jt and jj act on whichever workspace they run from.
+**Your workspace is `{{.Dir}}`, not your starting directory.** Begin every shell command with `cd {{.Dir}} && `: your shell's directory may not carry over between calls, and jt and jj act on whichever workspace they run from. File tools (Read, Edit, Write) take absolute paths: `{{.Dir}}/<path>`.
 {{end}}
 For {{if gt (len .Tasks) 1}}each task{{else}}the task{{end}}:
 
@@ -17,12 +17,18 @@ For {{if gt (len .Tasks) 1}}each task{{else}}the task{{end}}:
 2. Do the work. Bugs: reproduce with a failing test first, keep the test. New files need `jj file track <path>` if the repo has auto-track off (`jt finish` warns about untracked paths).
 3. `jt finish {{.Ref}} -m "<message>"`{{if .Verify}} runs `{{.Verify}}` itself{{else}} — first run the project's verify command from CLAUDE.md, exit 0 only{{end}}. The message is the change and its motivation as the code ended up, a couple of short paragraphs at most, not a log of the work. It refuses on an empty change or failed verify, and the task stays yours: fix it and retry.
    - Needs a person's eyes (UI, anything verify can't judge)? Add `--testing "<what to look at>"`.
+{{- if .Verify}}
+   - While working, build and run only the tests you touched. For the full check use `jt verify`, not `{{.Verify}}` directly: a pass is remembered for that exact tree, so `jt finish` won't run it again.
+{{- end}}
 
 Rules:
 
 - jj only, never `git commit`. Don't run `jj describe` on a task: it can wipe the trailers jt stores its state in. Use `jt finish -m`, or `jt set {{.Ref}} body=-` (stdin) mid-task.
 - Don't squash, move bookmarks, or rebase other changes.
 - A fork that's genuinely the user's call: `jt block {{.Ref}} "<question>" -o "<option>" -o "<option>" --recommend N`, then return. Resolve it yourself when the answer is discoverable, and say why in the message.
+- Before introducing a new name (function, flag, field, concept), search for an existing mechanism that already does it. Use it if found; if not, say so in the message.
+- Every turn re-sends your whole context, so make each one count. Navigate with the code-graph tools (graft) when available, otherwise Read (with offset/limit for big files), not `sed -n`/`cat` slices. Edit with the Edit tool, never by rewriting files from Python or shell heredocs. Edit only accepts files opened with Read in this session, so a file you looked at through the shell must be Read before you can Edit it: Read it, don't route around it. Run builds and tests with output trimmed to the failure (`2>&1 | tail -40`).
+- Your context is getting long (many dozens of turns, still not close)? Don't push on: `jt set {{.Ref}} body=-` with what you learned and what's left, `jt set {{.Ref}} status=todo`, and return. A fresh worker with your notes is cheaper than you continuing.
 - Something unrelated noticed: `jt new "<summary, 80 characters at most>" -s <scope> --body "<detail>"` and carry on.
 - Much bigger than it looked: `jt set {{.Ref}} body=-` with what you learned, `jt set {{.Ref}} status=todo`, and return. A task left `doing` is invisible to the next run.
 

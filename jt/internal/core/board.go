@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // TasksRevset is the coarse prefilter; ParseMessage has the final word. Anchored
@@ -28,7 +29,17 @@ type Repo struct{ Dir string }
 // run executes jj, retrying once through `update-stale` if another workspace's
 // rewrite left this one stale — a routine state with parallel lanes, and not one
 // an agent should have to diagnose.
+//
+// Writes hold the repo's jt lock. Tasks that depend on others are merge commits on
+// their blockers, so rewriting one task (start, land, set) rewrites its dependents
+// too; two lanes doing that at once each rewrite the same dependents and jj keeps
+// both copies, divergent. Taking turns costs a few milliseconds.
 func (r Repo) run(stdin string, args ...string) (string, error) {
+	if !slices.Contains(args, "--ignore-working-copy") {
+		if unlock := r.lock(); unlock != nil {
+			defer unlock()
+		}
+	}
 	out, err := r.runOnce(stdin, args...)
 	if err != nil && strings.Contains(err.Error(), "working copy is stale") {
 		if _, e := r.runOnce("", "workspace", "update-stale", "--quiet"); e == nil {
@@ -36,6 +47,42 @@ func (r Repo) run(stdin string, args ...string) (string, error) {
 		}
 	}
 	return out, err
+}
+
+// lock takes an exclusive flock on jt.lock in the repo store every workspace
+// shares; nil when there's no repo to lock (jj then reports that itself).
+func (r Repo) lock() func() {
+	dir := r.Dir
+	if dir == "" {
+		dir, _ = os.Getwd()
+	}
+	for {
+		jjDir := filepath.Join(dir, ".jj")
+		if fi, err := os.Stat(jjDir); err == nil && fi.IsDir() {
+			store := filepath.Join(jjDir, "repo")
+			// a secondary workspace's .jj/repo is a file naming the store
+			if b, err := os.ReadFile(store); err == nil {
+				store = strings.TrimSpace(string(b))
+				if !filepath.IsAbs(store) {
+					store = filepath.Join(jjDir, store)
+				}
+			}
+			f, err := os.OpenFile(filepath.Join(store, "jt.lock"), os.O_CREATE|os.O_RDWR, 0o644)
+			if err != nil {
+				return nil
+			}
+			if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+				f.Close()
+				return nil
+			}
+			return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil
+		}
+		dir = parent
+	}
 }
 
 func (r Repo) runOnce(stdin string, args ...string) (string, error) {
@@ -131,10 +178,11 @@ type Task struct {
 	Parents  []string `json:"-"`
 	Current  bool     `json:"-"` // this workspace's @
 	Updated  string   `json:"-"`
+	Filed    string   `json:"-"`
 	Msg      Message  `json:"-"`
 
-	// Filled by FillStats only: Load is polled, and these need a diff per task.
-	Added, Removed, Files int `json:"-"`
+	// Not filled by Load, which is polled: these need a diff per task (see Stats).
+	Stat `json:"-"`
 }
 
 // Brief returns a copy without the fields a polling caller shouldn't pay for.
@@ -194,14 +242,15 @@ const taskTemplate = `"{\"id\":" ++ json(stringify(change_id.shortest(8))) ++
   ",\"divergent\":" ++ if(divergent,"true","false") ++
   ",\"immutable\":" ++ if(immutable,"true","false") ++
   ",\"current\":" ++ if(current_working_copy,"true","false") ++
+  ",\"filed\":" ++ json(stringify(author.timestamp().local().format("%Y-%m-%d %H:%M"))) ++
   ",\"updated\":" ++ json(stringify(committer.timestamp().local().format("%Y-%m-%d %H:%M"))) ++
   ",\"desc\":" ++ json(description) ++ "}\n"`
 
 type rawTask struct {
-	ID, Full, Commit, Parents, Updated, Desc string
-	Prefix                                   int
-	Empty, Conflict, Divergent, Immutable    bool
-	Current                                  bool
+	ID, Full, Commit, Parents, Filed, Updated, Desc string
+	Prefix                                          int
+	Empty, Conflict, Divergent, Immutable           bool
+	Current                                         bool
 }
 
 // Load reads the whole board.
@@ -228,7 +277,7 @@ func (r Repo) Load() (*Board, error) {
 			ID: raw.ID, Status: status, Priority: m.Get(KeyPriority), Scope: m.Get(KeyScope),
 			Summary: m.Subject, Empty: raw.Empty, Conflict: raw.Conflict, Divergent: raw.Divergent,
 			Immutable: raw.Immutable, FullID: raw.Full, CommitID: raw.Commit, Current: raw.Current,
-			Parents: strings.Fields(raw.Parents), Updated: raw.Updated, Msg: m,
+			Parents: strings.Fields(raw.Parents), Filed: raw.Filed, Updated: raw.Updated, Msg: m,
 		}
 		idPrefixes.Store(raw.ID, raw.Prefix)
 		if prev, dup := b.ByID[t.ID]; dup { // divergent: two commits, one change id
@@ -255,7 +304,8 @@ func (r Repo) Load() (*Board, error) {
 	return b, nil
 }
 
-func finished(status string) bool { return status == "done" || status == "testing" }
+// Finished reports whether a status no longer holds up dependents.
+func Finished(status string) bool { return status == "done" || status == "testing" }
 
 func (b *Board) derive() {
 	var doing []*Task
@@ -268,7 +318,7 @@ func (b *Board) derive() {
 	for _, t := range b.Tasks {
 		var needs []string
 		for _, p := range t.Parents {
-			if pt := b.ByID[p]; pt != nil && !finished(pt.Status) {
+			if pt := b.ByID[p]; pt != nil && !Finished(pt.Status) {
 				needs = append(needs, p)
 			}
 		}

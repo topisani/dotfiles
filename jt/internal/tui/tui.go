@@ -6,6 +6,7 @@ package tui
 import (
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"slices"
@@ -68,6 +69,8 @@ type row struct {
 	count  int
 	task   *core.Task
 	prefix string // tree connectors
+
+	path, progress string // dependency view: where the node is, how far its deps are
 }
 
 func (r row) FilterValue() string { return "" } // jt's own search does the narrowing
@@ -134,12 +137,19 @@ type Model struct {
 	spinning bool
 
 	selected   string // id to hold across reloads
-	lanes      bool   // group by lane rather than the dependency tree
+	selPath    string // and which of its places, in the dependency view
+	focus      []focus
+	open       map[string]bool // unfolded paths in the dependency view
+	lanes      bool            // group by lane rather than the dependency tree
 	filter     int
 	search     string
 	tab        int
 	fullDetail bool
 	cache      map[string][]string // tab|commit -> rendered lines
+
+	loading, stale bool                 // a load is running; another is owed after it
+	stats          map[string]core.Stat // commit -> diff totals
+	statting       bool
 
 	mode      mode
 	searchBox textinput.Model
@@ -190,6 +200,10 @@ type (
 		key   string
 		lines []string
 	}
+	statsMsg struct {
+		stats map[string]core.Stat
+		err   error
+	}
 	graphMsg struct {
 		lines []string
 		err   error
@@ -212,7 +226,8 @@ func newModel(repo core.Repo, screen Screen, template string) *Model {
 	root, _ := repo.Root()
 	m := &Model{
 		repo: repo, template: template, repoName: lastPath(root), w: 100, h: 30,
-		cache: map[string][]string{}, decideSkipped: map[string]bool{},
+		cache: map[string][]string{}, stats: map[string]core.Stat{}, decideSkipped: map[string]bool{},
+		open: map[string]bool{},
 	}
 	m.list = newList(rowDelegate{})
 	m.picker = newList(pickDelegate{})
@@ -266,15 +281,41 @@ func (m *Model) spin() tea.Cmd {
 	return m.spinner.Tick
 }
 
+// loadCmd reloads the board. Only one load runs at a time: on a big repo they
+// outlast the poll interval and would otherwise pile up.
 func (m *Model) loadCmd() tea.Cmd {
+	if m.loading {
+		m.stale = true
+		return nil
+	}
+	m.loading = true
 	repo := m.repo
 	return func() tea.Msg {
 		op, _ := repo.OpID()
 		b, err := repo.Load()
-		if err == nil {
-			repo.FillStats(b) // decoration: a board without stats still works
-		}
 		return boardMsg{b, op, err}
+	}
+}
+
+// statsCmd applies cached diff totals to the board and fetches the missing ones.
+// They're decoration, so the board doesn't wait for them.
+func (m *Model) statsCmd() tea.Cmd {
+	var missing []string
+	for _, t := range m.board.Tasks {
+		if s, ok := m.stats[t.CommitID]; ok {
+			t.Stat = s
+		} else if !t.Empty {
+			missing = append(missing, t.CommitID)
+		}
+	}
+	if m.statting || len(missing) == 0 {
+		return nil
+	}
+	m.statting = true
+	repo := m.repo
+	return func() tea.Msg {
+		stats, err := repo.Stats(missing)
+		return statsMsg{stats, err}
 	}
 }
 
@@ -345,11 +386,21 @@ func (m *Model) rebuild() {
 	if !m.lanes {
 		rows = treeRows(m.board, visible)
 	}
+	for len(m.focus) > 0 && m.board.ByID[m.root()] == nil { // stripped meanwhile
+		m.focus = m.focus[:len(m.focus)-1]
+	}
+	if id := m.root(); id != "" {
+		rows = depRows(m.board, m.board.ByID[id], m.open)
+	}
 	m.list.SetItems(rows)
-	idx := slices.IndexFunc(rows, func(it list.Item) bool {
+	isSelected := func(it list.Item) bool {
 		r := it.(row)
 		return r.task != nil && r.task.ID == m.selected
-	})
+	}
+	idx := slices.IndexFunc(rows, func(it list.Item) bool { return isSelected(it) && it.(row).path == m.selPath })
+	if idx < 0 {
+		idx = slices.IndexFunc(rows, isSelected)
+	}
 	if idx < 0 {
 		idx = min(cursor, len(rows)-1)
 		if idx >= 0 && rows[idx].(row).task == nil && idx+1 < len(rows) {
@@ -430,7 +481,7 @@ func (m *Model) remember() {
 		if m.selected != t.ID {
 			m.detail.GotoTop()
 		}
-		m.selected = t.ID
+		m.selected, m.selPath = t.ID, m.list.SelectedItem().(row).path
 	}
 }
 
@@ -506,7 +557,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case tickMsg:
 		return tea.Batch(tick(), m.opCmd())
 	case opMsg:
-		if string(msg) != m.opID {
+		if string(msg) != m.opID && !m.loading {
 			return m.loadCmd()
 		}
 		return nil
@@ -519,14 +570,26 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.spinner, cmd = m.spinner.Update(msg)
 		return cmd
 	case boardMsg:
-		m.busy = false
+		m.busy, m.loading = false, false
+		var again tea.Cmd
+		if m.stale {
+			m.stale = false
+			again = m.loadCmd()
+		}
 		if msg.err != nil {
 			m.setFlash(msg.err.Error(), true)
-			return nil
+			return again
 		}
 		m.board, m.opID, m.loaded = msg.board, msg.op, true
 		m.rebuild()
-		return m.ensureDetail()
+		return tea.Batch(again, m.statsCmd(), m.ensureDetail())
+	case statsMsg:
+		m.statting = false
+		if msg.err != nil {
+			return nil // the next load retries
+		}
+		maps.Copy(m.stats, msg.stats)
+		return m.statsCmd()
 	case actionMsg:
 		m.busy = false
 		if m.decidePending && msg.err == nil {
@@ -745,6 +808,9 @@ func (m *Model) keyNormal(k tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(k, keys.Esc):
 		if m.fullDetail {
 			m.fullDetail = false
+		} else if len(m.focus) > 0 {
+			m.unzoom()
+			return m.ensureDetail()
 		} else if m.search != "" {
 			m.search = ""
 			m.searchBox.SetValue("")
@@ -762,6 +828,15 @@ func (m *Model) keyNormal(k tea.KeyPressMsg) tea.Cmd {
 		return m.ensureDetail()
 	case key.Matches(k, keys.Last):
 		m.jump(true)
+		return m.ensureDetail()
+	case key.Matches(k, keys.Deps):
+		m.zoom()
+		return m.ensureDetail()
+	case len(m.focus) > 0 && key.Matches(k, keys.Right):
+		m.unfold()
+		return m.ensureDetail()
+	case len(m.focus) > 0 && key.Matches(k, keys.Left):
+		m.fold()
 		return m.ensureDetail()
 	case key.Matches(k, keys.ScrollDown):
 		m.detail.HalfPageDown()
@@ -781,19 +856,20 @@ func (m *Model) keyNormal(k tea.KeyPressMsg) tea.Cmd {
 		m.fullDetail = !m.fullDetail
 		return nil
 	case key.Matches(k, keys.Tree):
-		m.lanes = !m.lanes
+		m.lanes, m.focus = !m.lanes, nil
 		m.rebuild()
 		return m.ensureDetail()
 	case key.Matches(k, keys.Filter):
-		m.filter = (m.filter + 1) % len(filters)
+		m.filter, m.focus = (m.filter+1)%len(filters), nil
 		m.rebuild()
 		return m.ensureDetail()
 	case key.Matches(k, keys.FilterN):
-		m.filter = int(k.String()[0] - '1')
+		m.filter, m.focus = int(k.String()[0]-'1'), nil
 		m.rebuild()
 		return m.ensureDetail()
 	case key.Matches(k, keys.Search):
-		m.mode = modeSearch
+		m.mode, m.focus = modeSearch, nil
+		m.rebuild()
 		m.searchBox.SetWidth(max(m.w/2-4, 20))
 		return m.searchBox.Focus()
 	case key.Matches(k, keys.Help):

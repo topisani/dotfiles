@@ -1,6 +1,8 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -383,7 +385,7 @@ func (r Repo) Finish(q string, o FinishOpts) (*Result, error) {
 		case !t.Current:
 			return nil, fmt.Errorf("%s isn't this workspace's @, so verify would test the wrong tree (--no-verify if you verified elsewhere)", t.ID)
 		default:
-			rep, err := r.Verify()
+			rep, err := r.Verify(false)
 			if err != nil {
 				return nil, err
 			}
@@ -444,12 +446,33 @@ type VerifyReport struct {
 	Log     string `json:"log"`
 	Tail    string `json:"tail,omitempty"`
 	Seconds int    `json:"seconds"`
+	Cached  bool   `json:"cached,omitempty"` // this exact tree already passed
+}
+
+// verifyKey names the tree under test: the command, @'s parents and @'s diff. A
+// description change (jt set, jt finish -m) keeps the key, so a worker's own
+// verify run isn't repeated by jt finish.
+func (r Repo) verifyKey(command string) (string, error) {
+	if err := r.Snapshot(); err != nil {
+		return "", err
+	}
+	parents, err := r.read("log", "-r", "@", "--no-graph", "-T", `parents.map(|c| c.commit_id()).join(" ")`)
+	if err != nil {
+		return "", err
+	}
+	diff, err := r.read("diff", "-r", "@", "--git")
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%s", command, parents, diff)
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // Verify runs jt.verify at the workspace root. Output goes to a log file with only
 // the tail reported on failure: raw build output sitting in an agent's context is
 // the most expensive thing it can do, and "exit code is truth" needs no output.
-func (r Repo) Verify() (*VerifyReport, error) {
+func (r Repo) Verify(force bool) (*VerifyReport, error) {
 	command := r.Config("jt.verify")
 	if command == "" {
 		return nil, errors.New("no verify command configured (`jt verify --set <cmd>`)")
@@ -459,8 +482,17 @@ func (r Repo) Verify() (*VerifyReport, error) {
 		return nil, err
 	}
 	dir := StateDir("verify")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	passDir := filepath.Join(dir, "passed")
+	if err := os.MkdirAll(passDir, 0o755); err != nil {
 		return nil, err
+	}
+	key, err := r.verifyKey(command)
+	if err != nil {
+		return nil, err
+	}
+	pass := filepath.Join(passDir, key)
+	if _, err := os.Stat(pass); err == nil && !force {
+		return &VerifyReport{Command: command, OK: true, Cached: true}, nil
 	}
 	path := filepath.Join(dir, time.Now().Format("20060102-150405.000")+".log")
 	f, err := os.Create(path)
@@ -481,6 +513,9 @@ func (r Repo) Verify() (*VerifyReport, error) {
 		}
 		rep.Exit = ee.ExitCode()
 		rep.Tail = tailFile(path, 30)
+	} else {
+		os.WriteFile(pass, nil, 0o644)
+		pruneLogs(passDir, 500)
 	}
 	pruneLogs(dir, 50)
 	return rep, nil
@@ -757,7 +792,7 @@ func (r Repo) Land(q, into string, force bool) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !force && !finished(t.Status) {
+	if !force && !Finished(t.Status) {
 		return nil, fmt.Errorf("%s is %s; only finished work lands", t.ID, t.Status)
 	}
 	target := into + "@"
@@ -796,25 +831,46 @@ func (r Repo) Unlanded(into string) ([]string, error) {
 	}
 	var ids []string
 	for _, id := range strings.Fields(out) {
-		if t := b.ByID[id]; t != nil && finished(t.Status) {
+		if t := b.ByID[id]; t != nil && Finished(t.Status) {
 			ids = append(ids, id)
 		}
 	}
 	return ids, nil
 }
 
+// LaneDir is where lanes are created: jt.lane-dir if set, else
+// $XDG_DATA_HOME/jt/lanes/<repo>, so they stay out of the directory the repo lives in.
+func (r Repo) LaneDir() (string, error) {
+	if d := r.Config("jt.lane-dir"); d != "" {
+		return d, nil
+	}
+	root, err := r.Root()
+	if err != nil {
+		return "", err
+	}
+	base := os.Getenv("XDG_DATA_HOME")
+	if base == "" {
+		home, _ := os.UserHomeDir()
+		base = filepath.Join(home, ".local", "share")
+	}
+	return filepath.Join(base, "jt", "lanes", filepath.Base(root)), nil
+}
+
 // Lane returns the path of a named workspace for parallel or isolated workers,
-// creating it next to the repo if needed and running jt.setup in it once (a fresh
+// creating it under LaneDir if needed and running jt.setup in it once (a fresh
 // workspace has no installed dependencies, so it can't run verify without that).
 func (r Repo) Lane(name string) (path string, created bool, err error) {
 	if out, e := r.read("workspace", "root", "--name", name); e == nil {
 		return strings.TrimSpace(out), false, nil
 	}
-	root, err := r.Root()
+	dir, err := r.LaneDir()
 	if err != nil {
 		return "", false, err
 	}
-	path = filepath.Join(filepath.Dir(root), filepath.Base(root)+"-"+name)
+	path = filepath.Join(dir, name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", false, err
+	}
 	if _, err := r.run("", "workspace", "add", "--quiet", "--name", name, path); err != nil {
 		return "", false, err
 	}
@@ -826,6 +882,23 @@ func (r Repo) Lane(name string) (path string, created bool, err error) {
 		}
 	}
 	return path, true, nil
+}
+
+// FreeLanes names n pool lanes (w1, w2, ...) that no active task holds, preferring
+// existing ones, whose setup and build are already paid for. It creates none: the
+// names it returns for new lanes are created on first use.
+func (b *Board) FreeLanes(n int) []string {
+	var free []string
+	for i := 1; len(free) < n; i++ {
+		name := fmt.Sprintf("w%d", i)
+		if id, ok := b.Workspaces[name]; ok {
+			if t := b.ByID[id]; t != nil && (t.Status == "doing" || t.Status == "investigating") {
+				continue
+			}
+		}
+		free = append(free, name)
+	}
+	return free
 }
 
 // EvoEntry is one description change in a task's history.
@@ -972,27 +1045,34 @@ func GraphRevset() string {
 	return fmt.Sprintf("(%s) | @ | parents(%s)", TasksRevset, TasksRevset)
 }
 
-// FillStats adds each task's diff totals to a loaded board. It's separate from
-// Load because it costs a diff per task, which the CLI's polling shouldn't pay.
-func (r Repo) FillStats(b *Board) error {
-	out, err := r.read("log", "-r", TasksRevset, "--no-graph", "-T",
-		`commit_id.short(12) ++ "\t" ++ self.diff().stat(80).total_added() ++ "\t" ++ self.diff().stat(80).total_removed() ++ "\t" ++ self.diff().stat(80).files().len() ++ "\n"`)
+// Stat is a change's diff totals.
+type Stat struct{ Added, Removed, Files int }
+
+// Stats diffs the given commits, keyed by commit id. It's separate from Load
+// because every diff is expensive; a commit's totals never change, so callers
+// can cache them.
+func (r Repo) Stats(commits []string) (map[string]Stat, error) {
+	// One line per commit, one "added:removed" per file: the template calls stat()
+	// once, because jj redoes the diff on every call.
+	out, err := r.read("log", "-r", strings.Join(commits, "|"), "--no-graph", "-T",
+		`commit_id.short(12) ++ " " ++ self.diff().stat(80).files().map(|f| f.lines_added() ++ ":" ++ f.lines_removed()).join(" ") ++ "\n"`)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	byCommit := map[string]*Task{}
-	for _, t := range b.Tasks {
-		byCommit[t.CommitID] = t
-	}
+	stats := map[string]Stat{}
 	for _, line := range strings.Split(out, "\n") {
-		var commit string
-		var added, removed, files int
-		if _, err := fmt.Sscanf(line, "%s\t%d\t%d\t%d", &commit, &added, &removed, &files); err != nil {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
 			continue
 		}
-		if t := byCommit[commit]; t != nil {
-			t.Added, t.Removed, t.Files = added, removed, files
+		s := Stat{Files: len(fields) - 1}
+		for _, f := range fields[1:] {
+			added, removed, _ := strings.Cut(f, ":")
+			a, _ := strconv.Atoi(added)
+			r, _ := strconv.Atoi(removed)
+			s.Added, s.Removed = s.Added+a, s.Removed+r
 		}
+		stats[fields[0]] = s
 	}
-	return nil
+	return stats, nil
 }

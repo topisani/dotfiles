@@ -10,7 +10,7 @@ type keyMap struct {
 	NextTab, PrevTab        key.Binding
 	Full, Esc, Enter        key.Binding
 	Filter, FilterN, Search key.Binding
-	Tree                    key.Binding
+	Tree, Deps              key.Binding
 	Help, Refresh, Quit     key.Binding
 	Graph, Jjui, Copy, Undo key.Binding
 	New, Edit, Status, Prio key.Binding
@@ -42,6 +42,7 @@ var keys = keyMap{
 	Esc:        bind("esc", "back", "esc"),
 	Enter:      bind("enter", "choose", "enter"),
 	Tree:       bind("t", "tree/lanes", "t"),
+	Deps:       bind("T", "subtasks", "T"),
 	Filter:     bind("f", "filter", "f"),
 	FilterN:    bind("1-4", "pick filter", "1", "2", "3", "4"),
 	Search:     bind("/", "search", "/"),
@@ -74,18 +75,23 @@ var keys = keyMap{
 
 // shortHelp is the footer for the board.
 func (k keyMap) shortHelp(testing bool) []key.Binding {
-	out := []key.Binding{k.Up, k.NextTab, k.Tree, k.Search, k.Filter, k.New, k.Start, k.Status, k.Prio, k.Edit, k.Done, k.Decide, k.Graph, k.Help, k.Quit}
+	out := []key.Binding{k.Up, k.NextTab, k.Tree, k.Deps, k.Search, k.Filter, k.New, k.Start, k.Status, k.Prio, k.Edit, k.Done, k.Decide, k.Graph, k.Help, k.Quit}
 	if testing {
 		return append([]key.Binding{k.Accept, k.Reopen}, out...)
 	}
 	return out
 }
 
+// depsHelp is the footer for the dependency view.
+func (k keyMap) depsHelp() []key.Binding {
+	return []key.Binding{k.Up, hint("h/l", "fold/unfold"), k.Deps, k.Esc, hint("tab", "next pane"), k.Start, k.Status, k.Edit, k.Help, k.Quit}
+}
+
 // fullHelp is the help overlay, one slice per column.
 func (k keyMap) fullHelp() [][]key.Binding {
 	return [][]key.Binding{
 		{k.Up, k.First, k.PrevTab, k.ScrollDown, k.Full, k.Search, k.FilterN, k.Filter},
-		{k.Tree, k.Graph, k.Jjui, k.Refresh, k.Copy, k.Undo, k.Help, k.Quit},
+		{k.Tree, k.Deps, k.Graph, k.Jjui, k.Refresh, k.Copy, k.Undo, k.Help, k.Quit},
 		{k.New, k.Edit, k.Status, k.Prio, k.Scope, k.Waits},
 		{k.Start, k.Done, k.Accept, k.Reopen, k.Block, k.Defer, k.Decide, k.Strip},
 	}

@@ -22,6 +22,6 @@ var briefTemplate = template.Must(template.New("brief").Parse(asset("brief.md.tm
 // a slash command wrapping one deterministic call, so it spent a model turn on
 // what `jt strip` does directly. obsoleteCommands get removed on install.
 var (
-	slashCommands    = []string{"file", "board", "start", "burst", "decide", "cleanup"}
-	obsoleteCommands = []string{"strip"}
+	slashCommands    = []string{"file", "board", "start", "decide", "cleanup"}
+	obsoleteCommands = []string{"strip", "burst"}
 )

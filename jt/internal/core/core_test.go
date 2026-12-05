@@ -104,6 +104,7 @@ func repo(t *testing.T) Repo {
 	os.WriteFile(cfg, []byte("[user]\nname='t'\nemail='t@t'\n[ui]\nconflict-marker-style='git'\n"), 0o644)
 	t.Setenv("JJ_CONFIG", cfg)
 	t.Setenv("XDG_STATE_HOME", filepath.Join(dir, "state"))
+	t.Setenv("XDG_DATA_HOME", filepath.Join(dir, "data"))
 	root := filepath.Join(dir, "r")
 	os.Mkdir(root, 0o755)
 	r := Repo{Dir: root}
@@ -496,7 +497,7 @@ func TestSummaryLimit(t *testing.T) {
 	}
 }
 
-func TestFillStats(t *testing.T) {
+func TestStats(t *testing.T) {
 	r := repo(t)
 	empty := newTask(t, r, NewOpts{Summary: "nothing yet"})
 	code := newTask(t, r, NewOpts{Summary: "has code"})
@@ -506,13 +507,50 @@ func TestFillStats(t *testing.T) {
 	os.WriteFile(filepath.Join(r.Dir, "f"), []byte("a\nb\n"), 0o644)
 	mustRun(t, r, "status")
 	b := load(t, r)
-	if err := r.FillStats(b); err != nil {
+	c, e := b.ByID[code], b.ByID[empty]
+	stats, err := r.Stats([]string{c.CommitID, e.CommitID})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if c := b.ByID[code]; c.Added != 2 || c.Removed != 0 || c.Files != 1 || c.Empty {
-		t.Errorf("code: %+v", c)
+	if got := stats[c.CommitID]; got != (Stat{Added: 2, Files: 1}) || c.Empty {
+		t.Errorf("code: %+v", got)
 	}
-	if e := b.ByID[empty]; e.Added != 0 || e.Files != 0 || !e.Empty {
-		t.Errorf("empty: %+v", e)
+	if got, ok := stats[e.CommitID]; !ok || got != (Stat{}) || !e.Empty {
+		t.Errorf("empty: %+v", got)
+	}
+}
+
+func TestFreeLanes(t *testing.T) {
+	b := &Board{
+		ByID: map[string]*Task{
+			"a": {ID: "a", Status: "doing"},
+			"b": {ID: "b", Status: "done"},
+		},
+		Workspaces: map[string]string{"w1": "a", "w2": "b", "w3": "x"},
+	}
+	got := strings.Join(b.FreeLanes(3), ",")
+	if got != "w2,w3,w4" {
+		t.Fatalf("FreeLanes = %s, want w2,w3,w4", got)
+	}
+}
+
+func TestVerifyCachedByTree(t *testing.T) {
+	r := repo(t)
+	count := filepath.Join(t.TempDir(), "runs")
+	if err := r.SetConfig("jt.verify", "echo x >> "+count); err != nil {
+		t.Fatal(err)
+	}
+	runs := func() int { b, _ := os.ReadFile(count); return strings.Count(string(b), "x") }
+	for _, want := range []int{1, 1} {
+		if rep, err := r.Verify(false); err != nil || !rep.OK || runs() != want {
+			t.Fatalf("verify: %v %+v, runs %d, want %d", err, rep, runs(), want)
+		}
+	}
+	os.WriteFile(filepath.Join(r.Dir, "f"), []byte("changed"), 0o644)
+	if r.Verify(false); runs() != 2 {
+		t.Fatalf("a changed tree must verify again, runs %d", runs())
+	}
+	if r.Verify(true); runs() != 3 {
+		t.Fatalf("force must verify again, runs %d", runs())
 	}
 }
