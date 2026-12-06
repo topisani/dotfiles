@@ -300,6 +300,7 @@ set-option global makecmd 'make -j 8'
 # Use ripgrep
 require-module grep
 set-option global grepcmd 'rg -Hn --no-heading --vimgrep'
+load-conf graft
 
 # load-conf git
 load-conf tree-sitter

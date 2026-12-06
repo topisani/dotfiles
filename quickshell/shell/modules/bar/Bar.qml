@@ -189,6 +189,42 @@ Item {
                 right: parent.right
             }
 
+            ScreenCastWidget {
+                id: screenCast
+                size: root.size
+                Component {
+                    id: screenCastPopup
+                    ScreenCastPopup {}
+                }
+                onClicked: { root.popupOpen = true; root.showPopup(screenCast, screenCastPopup, {}); }
+                Connections {
+                    target: Services.ScreenCast
+                    enabled: root.screen === Quickshell.screens[0]
+                    function onDynamicCastStarted() {
+                        root.popupOpen = true;
+                        root.showPopup(screenCast, screenCastPopup, {});
+                    }
+                }
+            }
+
+            WebcamWidget {
+                id: webcam
+                size: root.size
+                Component {
+                    id: webcamPopup
+                    WebcamPopup {}
+                }
+                onClicked: { root.popupOpen = true; root.showPopup(webcam, webcamPopup, {}); }
+                Connections {
+                    target: Services.Webcam
+                    enabled: root.screen === Quickshell.screens[0]
+                    function onUsageStarted() {
+                        root.popupOpen = true;
+                        root.showPopup(webcam, webcamPopup, {});
+                    }
+                }
+            }
+
             PipewireWidget {
                 id: pipewire
                 size: root.size

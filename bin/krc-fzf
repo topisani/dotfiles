@@ -234,12 +234,14 @@ krc_fzf__jump_preview() {
   (( start < 1 )) && start=1
   local end=$((start + FZF_PREVIEW_LINES))
   bat --style=numbers --color=always --line-range "$start:$end" --highlight-line $line "$file" 2> /dev/null
-  krc edit "$file" $line $col
+  # notify-send "'$file' '$line' '$col'"
+  krc send edit -existing "$file" $line $col
 }
 
 krc_fzf_jump() {
   local bufname=$1
   local prefix=$2
+  local query=${3:-}
   export JUMPLIST_PATH=$(mktemp --suffix krc-fzf-jump)
   trap 'rm "$JUMPLIST_PATH"' EXIT
 
@@ -249,13 +251,17 @@ krc_fzf_jump() {
   }" | krc raw-send-sync
 
   # For the lsp-document-symbols shorthand syntax
-  export FZF_JUMP_PREFIX=$prefix
+  export FZF_JUMP_PREFIX=$prefix/
   export FZF_JUMP_FIXED_PATH=$(head -n1 $JUMPLIST_PATH | grep -v :)
+
+  local query_opt=()
+  [[ -n $query ]] && query_opt=(--query="$query")
 
   cat "$JUMPLIST_PATH" |
     grep : |
     sed "s/^%:/:/" |
     fzf --delimiter ':' \
+    "${query_opt[@]}" \
     --preview="$KRC_FZF _jump_preview {1} {2} {3}" \
     $FZF_PREVIEW_OPTS \
     --bind="ctrl-t:jump" \
@@ -265,7 +271,7 @@ krc_fzf_jump() {
       [[ -z "$name" ]] && name=$FZF_JUMP_FIXED_PATH
       file=$name
       [[ $file = /* ]] || file=$FZF_JUMP_PREFIX$file
-      krc edit "$file" $line $col
+      krc send edit -existing "$file" $line $col
     done
 }
 

@@ -109,8 +109,6 @@ exclude = [
 # >>> jt tasks — managed by `jt install --jjui`, edits here will be overwritten >>>
 [colors.task_todo]
 fg = "blue"
-[colors.task_ready]
-fg = "bright blue"
 [colors.task_doing]
 fg = "yellow"
 [colors.task_investigating]

@@ -712,3 +712,22 @@ window-rule {
     match app-id="wlvncc"
     open-fullscreen true
 }
+
+window-rule {
+    match app-id=r#"^dev\.local\.pwvirtmix$"#
+    open-floating true
+}
+
+// Highlight the window currently being screencast (incl. dynamic cast target)
+window-rule {
+    match is-window-cast-target=true
+
+    border {
+        active-color "#a855f7"
+        inactive-color "#7e3fc4"
+    }
+    tab-indicator {
+        active-color "#a855f7"
+        inactive-color "#7e3fc4"
+    }
+}

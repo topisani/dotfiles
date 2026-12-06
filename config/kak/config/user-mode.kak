@@ -155,16 +155,62 @@ map global my-tmux <c-T>     ':ide-hide-tools<ret>'              -docstring 'Hid
 try %{ set-option global autocomplete insert|prompt|no-regex-prompt }
 require-module grep
 alias global g grep
-map global normal <c-n> %{:jump-next %opt{jump_buffer_recent}<ret>} -docstring 'next Location'
-map global normal <c-s-n> %{:jump-next %opt{jump_buffer_recent}<ret>} -docstring 'next Location'
-map global normal <c-p> %{:jump-previous %opt{jump_buffer_recent}<ret>} -docstring 'previous Location'
+map global normal <c-n> %{:jump-next %opt{jump_buffer}<ret>} -docstring 'next Location'
+map global normal <c-s-n> %{:jump-next %opt{jump_buffer}<ret>} -docstring 'next Location'
+map global normal <c-p> %{:jump-previous %opt{jump_buffer}<ret>} -docstring 'previous Location'
 map global normal <c-r> %{:buffer-pop<ret>} -docstring 'pop grep/git buffer'
 
-declare-option str jump_buffer_recent ''
+declare-option -docstring "current location list (jump) buffer" str jump_buffer ''
 
-hook global BufSetOption jump_current_line=[^0].* %{
-   echo -debug "jump_buffer_recent=%val{bufname}, %val{hook_param}"
-   set global jump_buffer_recent %val{bufname}
+define-command -override jump-menu -docstring %{
+jump-menu: open the fzf jump menu for the current jump buffer
+When the current buffer is not the jump buffer, the menu is focused
+on the current line
+} %{
+    evaluate-commands %sh{
+        if [ -z "$kak_opt_jump_buffer" ]; then
+            printf '%%echo -markup {Error}jump-menu: no jump buffer\n'
+            exit
+        fi
+        kak_quote() { printf "'%s'" "$(printf %s "$1" | sed "s/'/'''/g")"; }
+        query=
+        if [ "$kak_bufname" != "$kak_opt_jump_buffer" ]; then
+            query="${kak_bufname##*/}:$kak_cursor_line"
+        fi
+        qpwd=$(kak_quote "$(pwd)/")
+        printf 'evaluate-commands -try-client %s %%{\n' "$(kak_quote "$kak_opt_toolsclient")"
+        printf '    winplace popup connect terminal krc-fzf jump %s %s %s\n' \
+            "$kak_quoted_opt_jump_buffer" "$qpwd" "$(kak_quote "$query")"
+        printf '}\n'
+    }
+}
+
+define-command -override jump-buffer -docstring "switch to the current jump buffer" %{
+    evaluate-commands %sh{
+        if [ -z "$kak_opt_jump_buffer" ]; then
+            printf '%%echo -markup {Error}no jump buffer\n'
+        else
+            printf 'buffer %s\n' "$kak_quoted_opt_jump_buffer"
+        fi
+    }
+}
+
+# when a grep/graft location list is populated, record it and open the fzf jump menu
+hook -group jump-menu global BufCloseFifo .* %{
+    evaluate-commands %sh{
+        case "$kak_bufname" in
+            *grep*|*graft*)
+                printf 'set-option global jump_buffer %s\n' "$kak_quoted_bufname"
+                # only open the menu if the buffer actually lists locations
+                printf 'try %%{ execute-keys -draft %s ; jump-menu }\n' "'xs^([^:\\n]+):(\\d+)(?::\\d+)?:<ret>'"
+                ;;
+        esac
+    }
+}
+
+hook -group jump-menu global BufSetOption jump_current_line=[^0].* %{
+   echo -debug "jump_buffer=%val{bufname}, %val{hook_param}"
+   set global jump_buffer %val{bufname}
 }
 
 map global normal <c-t> ":enter-user-mode tree-sitter<ret>" -docstring 'Tree sitter...'
@@ -190,6 +236,9 @@ map global user b ':enter-user-mode buffers<ret>' -docstring 'Buffers...'
 map global user j ':enter-user-mode jj<ret>'     -docstring "jj..."
 
 map global user q ':i-delete-buffer<ret>'        -docstring "Close buffer"
+
+map global user n ':jump-menu<ret>'   -docstring 'Jump menu (fzf)'
+map global user N ':jump-buffer<ret>' -docstring 'Jump buffer'
 
 map global user <ret> ':winplace auto connect terminal<ret>' -docstring 'Open terminal'
 map global user <c-p> ':winplace popup connect terminal<ret>' -docstring 'Popup Terminal'

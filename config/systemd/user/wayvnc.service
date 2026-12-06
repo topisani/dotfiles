@@ -1,0 +1,12 @@
+[Unit]
+Description=wayvnc VNC server (tailnet only)
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.cargo/bin/wl-uinput-proxy /usr/bin/wayvnc 100.76.122.8 5900
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=niri.service

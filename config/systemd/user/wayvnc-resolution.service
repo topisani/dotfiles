@@ -1,0 +1,12 @@
+[Unit]
+Description=Switch output mode while VNC clients are connected
+PartOf=wayvnc.service
+After=wayvnc.service
+
+[Service]
+ExecStart=%h/.dotfiles/config/systemd/user/wayvnc-resolution.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=wayvnc.service

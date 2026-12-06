@@ -43,7 +43,7 @@ lua = '''
 local id = context.change_id()
 if not id then return end
 local rev = "$(jj log --no-graph --ignore-working-copy -r " .. id .. " -T change_id)"
-local s = choose({ options = {"todo","ready","doing","investigating","blocked","testing","deferred","done"}, title = "Task-Status" })
+local s = choose({ options = {"todo","doing","investigating","blocked","testing","deferred","done"}, title = "Task-Status" })
 if s then
   exec_shell("jt set " .. rev .. " status=" .. s)
   revisions.refresh({ keep_selections = true })
