@@ -59,7 +59,11 @@ var filters = []struct {
 	{"Ready", func(t *core.Task) bool { return t.Ready }},
 	{"Needs you", func(t *core.Task) bool { return t.Status == "blocked" || t.Status == "testing" }},
 	{"All", func(t *core.Task) bool { return true }},
+	{recentFilter, func(t *core.Task) bool { return t.Status == "done" }},
 }
+
+// recentFilter lists finished work newest first, whatever the layout.
+const recentFilter = "Done"
 
 var tabs = []string{"Details", "Trail", "Diff"}
 
@@ -179,7 +183,10 @@ type Model struct {
 
 	flash    string
 	flashBad bool
-	busy     bool
+
+	escArmed   bool   // esc was pressed once on unsaved text
+	inputStart string // the input prompt's value when it opened
+	busy       bool
 }
 
 type (
@@ -355,6 +362,8 @@ func (m *Model) current() *core.Task {
 }
 
 // rebuild recomputes the visible rows, holding the selection across reloads.
+func (m *Model) recent() bool { return filters[m.filter].name == recentFilter }
+
 func (m *Model) rebuild() {
 	if m.board == nil {
 		return
@@ -383,7 +392,14 @@ func (m *Model) rebuild() {
 			}
 		}
 	}
-	if !m.lanes {
+	switch {
+	case m.recent():
+		slices.SortStableFunc(visible, func(a, b *core.Task) int { return strings.Compare(b.Updated, a.Updated) })
+		rows = []list.Item{}
+		for _, t := range visible {
+			rows = append(rows, row{task: t})
+		}
+	case !m.lanes:
 		rows = treeRows(m.board, visible)
 	}
 	for len(m.focus) > 0 && m.board.ByID[m.root()] == nil { // stripped meanwhile
@@ -653,11 +669,26 @@ func (m *Model) setFlash(s string, bad bool) {
 	m.flash, m.flashBad = strings.ReplaceAll(s, "\n", " "), bad
 }
 
+// mayDiscard reports whether esc can close a text widget. Unsaved changes take
+// a second esc in a row.
+func (m *Model) mayDiscard(changed bool) bool {
+	if changed && !m.escArmed {
+		m.escArmed = true
+		m.setFlash("unsaved changes: esc again to discard", true)
+		return false
+	}
+	m.escArmed = false
+	return true
+}
+
 func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 	if k.String() == "ctrl+c" {
 		return tea.Quit
 	}
 	m.flash = "" // a flash lasts until the next keypress
+	if k.String() != "esc" {
+		m.escArmed = false
+	}
 	switch m.mode {
 	case modeSearch:
 		return m.keySearch(k)
@@ -721,6 +752,9 @@ func (m *Model) keyPicker(k tea.KeyPressMsg) tea.Cmd {
 func (m *Model) keyInput(k tea.KeyPressMsg) tea.Cmd {
 	switch k.String() {
 	case "esc":
+		if !m.mayDiscard(m.input.Value() != m.inputStart) {
+			return nil
+		}
 		m.mode = modeNormal
 		if m.standaloneDecide || m.inputAsk == decideDeferAsk {
 			m.mode = modeDecide
@@ -778,6 +812,7 @@ func (m *Model) ask(prompt, initial string, do func(string) tea.Cmd) tea.Cmd {
 	m.inputAsk, m.inputDo = prompt, do
 	m.input.SetValue(initial)
 	m.input.CursorEnd()
+	m.inputStart = m.input.Value()
 	m.input.SetWidth(max(modalWidth(m.w, 70)-8, 10))
 	return m.input.Focus()
 }

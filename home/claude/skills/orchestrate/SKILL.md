@@ -56,7 +56,7 @@ loop:
     otherwise             -> stop, summarize. testing is the user's to confirm,
                              deferred is theirs to revive
   dispatch (below), then:
-    worker reported done/testing -> jt land <id> && jt verify
+    worker reported done/testing -> jt land <id> && jt verify   # land prints the tip and any conflicts
     worker reported blocked      -> carry on; it's on the board
     worker handed back (todo)    -> re-dispatch to a fresh worker
     anything else, or task still doing -> Failure, below
@@ -64,6 +64,11 @@ loop:
 ```
 
 Land each verified change immediately rather than stockpiling for a big merge.
+`jt land` brings the worker's own side commits with the task (a budget raise in
+its own commit, a prep commit under it) and lists any conflicted commits, so
+don't follow it with `jj log` templates or move side commits by hand. A conflict
+in the landed line is a worker's job: `jt set <id> note=-` with what conflicts,
+reopen, re-dispatch. Resolve it yourself only when it's a few lines.
 Batch design questions up front before a long stretch; mid-run they go on the task
 (`jt block`) and don't stop other work. New input mid-run gets filed with a
 priority and doesn't preempt the current task unless it's urgent (`-p P0`).
@@ -85,7 +90,7 @@ default` builds the task on your line, including everything already landed.
 
 - **Keep the prompt to the brief line.** Context the worker needs (which docs or
   commit messages matter, constraints, what's running in other lanes) belongs in
-  the task body, put there with `jt set <id> body=-` before dispatch. Don't list
+  the task body, appended with `jt set <id> note=-` before dispatch. Don't list
   "read X, Y and Z first": point at the one entry point and let the worker pull
   what it needs.
 - **Delegate investigation, not transcription.** A task goes out as a goal, not a
@@ -135,7 +140,14 @@ you are root-causing a failure yourself.
 
 **Compact after every landed task or two.** You can't invoke `/compact` yourself,
 so tell the user at each natural boundary. Everything durable is in jj; nothing is
-lost.
+lost. Unattended, nobody compacts for you: auto-compaction only fires near the
+model's window, and a 1M window let an overnight orchestrator sit at 150–290k for
+hours. For long runs the project should cap it (`CLAUDE_CODE_AUTO_COMPACT_WINDOW`
+in `.claude/settings.local.json`'s `env`); suggest it if it isn't set.
+
+**Don't do the workers' checks yourself.** If you find yourself running the
+firmware build, a size check, or conflict fixes after each landing, that check
+belongs in `jt.verify` (or the project's rules), not in your loop.
 
 ## Reviewing results
 
@@ -158,10 +170,17 @@ Don't blind-retry. Before re-dispatching:
 
 1. `jt set <id> status=investigating`, so nothing else picks it up.
 2. Find the actual cause (delegate the reading if it's wide).
-3. Add the diagnosis to the body (`jt set <id> body=-`, stdin), set `status=todo`,
+3. Append the diagnosis to the body (`jt set <id> note=-`, stdin), set `status=todo`,
    and re-dispatch: stronger model, a reproduction test, your root cause up front.
 
 Still stuck after that: `jt block <id> "<reason>"` and keep going on other tasks.
+
+**A check that only runs after landing** (a firmware build, a size or perf budget
+that `jt.verify` doesn't cover) failing again and again is a process bug, not a
+string of P0s. Don't keep filing "cut it back under" tasks: make workers run the
+check in their lane before `jt finish`, and follow the project's rule for the
+budget. If its docs say a feature raises a ratchet budget in its own commit, file
+that raise, not a cut. Bring it to the user if neither is possible.
 
 ## Leaving someone else's work alone
 

@@ -165,6 +165,10 @@ func (r Repo) Set(q string, kvs [][2]string) (*Result, error) {
 			m.Set(KeyScope, v)
 		case "body":
 			m.SetBody(v)
+		case "note":
+			if !blank(v) {
+				m.appendSection(strings.TrimSpace(v))
+			}
 		case "summary":
 			if blank(v) {
 				return nil, errors.New("summary can't be empty")
@@ -299,13 +303,17 @@ func (r Repo) rebaseForStart(b *Board, t *Task, base string) (rebasedOnto string
 	if t.ID == tip || (len(t.Parents) == 1 && t.Parents[0] == tip) {
 		return "", nil, nil
 	}
-	// Already an ancestor of the tip: there is nowhere to move it.
+	// An ancestor of the tip got built over, and working it there would miss all
+	// of that. An empty one can be lifted out; one with code is part of the line.
 	out, err := r.read("log", "-r", fmt.Sprintf("%s & ::%s", t.ID, tip), "--no-graph", "-T", `"x"`)
 	if err != nil {
 		return "", nil, err
 	}
 	if out != "" {
-		return "", nil, nil
+		if !t.Empty {
+			return "", nil, fmt.Errorf("%s has code and is buried under the tip %s: working it there would miss what's above (--no-rebase to do it anyway)", t.ID, tip)
+		}
+		return tip, nil, r.liftToTip(b, t.ID, tip)
 	}
 	for _, p := range t.Parents {
 		if pt := b.ByID[p]; pt != nil {
@@ -321,6 +329,34 @@ func (r Repo) rebaseForStart(b *Board, t *Task, base string) (rebasedOnto string
 		return "", nil, fmt.Errorf("could not rebase %s onto %s (use --no-rebase to work it where it sits): %w", t.ID, tip, err)
 	}
 	return tip, warns, nil
+}
+
+// liftToTip pulls an empty task out from inside the line and puts it on top.
+func (r Repo) liftToTip(b *Board, id, tip string) error {
+	if _, err := r.run("", "rebase", "-r", id, "-o", tip, "--quiet"); err != nil {
+		return fmt.Errorf("could not move %s onto %s: %w", id, tip, err)
+	}
+	// -r left its dependents behind; the ones outside the line follow it.
+	for _, d := range b.Tasks {
+		if !slices.Contains(d.Parents, id) {
+			continue
+		}
+		in, err := r.read("log", "-r", fmt.Sprintf("%s & ::%s", d.ID, id), "--no-graph", "-T", `"x"`)
+		if err != nil {
+			return err
+		}
+		if in != "" {
+			continue
+		}
+		args := []string{"rebase", "-s", d.ID, "--quiet"}
+		for _, p := range d.Parents {
+			args = append(args, "-o", p)
+		}
+		if _, err := r.run("", args...); err != nil {
+			return fmt.Errorf("moved %s, but could not reattach its dependent %s: %w", id, d.ID, err)
+		}
+	}
+	return nil
 }
 
 // Done marks a task done. Empty is a warning, not a refusal, because a task made
@@ -482,15 +518,10 @@ func (r Repo) Verify(force bool) (*VerifyReport, error) {
 		return nil, err
 	}
 	dir := StateDir("verify")
-	passDir := filepath.Join(dir, "passed")
-	if err := os.MkdirAll(passDir, 0o755); err != nil {
-		return nil, err
-	}
-	key, err := r.verifyKey(command)
+	pass, err := r.passFile(command)
 	if err != nil {
 		return nil, err
 	}
-	pass := filepath.Join(passDir, key)
 	if _, err := os.Stat(pass); err == nil && !force {
 		return &VerifyReport{Command: command, OK: true, Cached: true}, nil
 	}
@@ -502,6 +533,7 @@ func (r Repo) Verify(force bool) (*VerifyReport, error) {
 	defer f.Close()
 	cmd := exec.Command("sh", "-c", command)
 	cmd.Dir = root
+	cmd.Env = append(os.Environ(), verifyingEnv+"=1")
 	cmd.Stdout, cmd.Stderr = f, f
 	start := time.Now()
 	runErr := cmd.Run()
@@ -515,10 +547,47 @@ func (r Repo) Verify(force bool) (*VerifyReport, error) {
 		rep.Tail = tailFile(path, 30)
 	} else {
 		os.WriteFile(pass, nil, 0o644)
-		pruneLogs(passDir, 500)
+		pruneLogs(filepath.Dir(pass), 500)
 	}
 	pruneLogs(dir, 50)
 	return rep, nil
+}
+
+// verifyingEnv is set for the command "jt verify" runs.
+const verifyingEnv = "JT_VERIFYING"
+
+// passFile is where a pass of command on the current tree is recorded.
+func (r Repo) passFile(command string) (string, error) {
+	passDir := filepath.Join(StateDir("verify"), "passed")
+	if err := os.MkdirAll(passDir, 0o755); err != nil {
+		return "", err
+	}
+	key, err := r.verifyKey(command)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(passDir, key), nil
+}
+
+// MarkPassed records the current tree as passing jt.verify without running it:
+// for the verify command itself to call as its last step, so running it directly
+// counts as much as "jt verify" does.
+//
+// Inside a "jt verify" run it does nothing: a step that marks the pass (a test
+// recipe ending in "jt verify --passed") mustn't count for the steps after it.
+func (r Repo) MarkPassed() error {
+	if os.Getenv(verifyingEnv) != "" {
+		return nil
+	}
+	command := r.Config("jt.verify")
+	if command == "" {
+		return errors.New("no verify command configured (`jt verify --set <cmd>`)")
+	}
+	pass, err := r.passFile(command)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(pass, nil, 0o644)
 }
 
 // pruneLogs keeps the newest n files; names sort by time.
@@ -806,14 +875,77 @@ func (r Repo) Land(q, into string, force bool) (*Result, error) {
 	if in != "" {
 		return r.result(t.ID, "already in "+into+"'s line")
 	}
-	if _, err := r.run("", "rebase", "-r", t.ID, "--insert-before", target, "--quiet"); err != nil {
+	stack, warn, err := r.landStack(t.ID, target)
+	if err != nil {
 		return nil, err
 	}
-	res, err := r.result(t.ID, "landed in "+into+"'s line; run verify, a clean rebase isn't proof")
+	args := []string{"rebase"}
+	for _, id := range stack {
+		args = append(args, "-r", id)
+	}
+	if _, err := r.run("", append(args, "--insert-before", target, "--quiet")...); err != nil {
+		return nil, err
+	}
+	note := "landed in " + into + "'s line"
+	if n := len(stack) - 1; n > 0 {
+		note += fmt.Sprintf(" with %d side commit(s) of its lane", n)
+	}
+	var warns []string
+	if warn != "" {
+		warns = append(warns, warn)
+	}
+	conf, err := r.read("log", "-r", "conflicts() & mutable()", "--no-graph", "-T",
+		`change_id.shortest(8) ++ if(working_copies, " (" ++ working_copies ++ ")") ++ " " ++ description.first_line() ++ "\n"`)
+	if err != nil {
+		return nil, err
+	}
+	if conf = strings.TrimSpace(conf); conf != "" {
+		warns = append(warns, "conflicted commits now:\n  "+strings.ReplaceAll(conf, "\n", "\n  "))
+	}
+	tip, _ := r.read("log", "-r", target+"-", "--no-graph", "-T", `change_id.shortest(8) ++ " " ++ description.first_line()`)
+	res, err := r.result(t.ID, note+"; tip "+strings.TrimSpace(tip)+"; run verify, a clean rebase isn't proof", warns...)
 	if err == nil && res.Task != nil && res.Task.Conflict {
 		return res, fmt.Errorf("%s conflicts after landing", t.ID)
 	}
 	return res, err
+}
+
+// landStack is what lands with a task: the task, the commits under it that
+// aren't in the target's line yet, and the described commits its worker stacked
+// on it (a budget raise in its own commit, say), parents first. Other tasks
+// stay: they land on their own. Stacked commits that fork stay too, with a
+// warning, since landing them would make the target a merge.
+func (r Repo) landStack(id, target string) ([]string, string, error) {
+	others := fmt.Sprintf("((%s) ~ %s)", TasksRevset, id)
+	below := fmt.Sprintf("(::%s ~ ::%s) ~ %s ~ (empty() & description(exact:\"\"))", id, target, others)
+	above := fmt.Sprintf("%s:: ~ %s ~ %s:: ~ description(exact:\"\") ~ ::%s", id, id, others, target)
+	list := func(set string) ([]string, error) {
+		out, err := r.read("log", "-r", set, "--no-graph", "--reversed", "-T", `change_id.shortest(8) ++ "\n"`)
+		return strings.Fields(out), err
+	}
+	stack, err := list(below)
+	if err != nil {
+		return nil, "", err
+	}
+	if !slices.Contains(stack, id) {
+		stack = append(stack, id)
+	}
+	up, err := list(above)
+	if err != nil || len(up) == 0 {
+		return stack, "", err
+	}
+	heads, err := list(fmt.Sprintf("heads(%s)", above))
+	if err != nil {
+		return nil, "", err
+	}
+	roots, err := list(fmt.Sprintf("roots(%s)", above))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(heads) > 1 || len(roots) > 1 {
+		return stack, fmt.Sprintf("left the commits stacked on %s in its lane, they fork: %s", id, strings.Join(up, " ")), nil
+	}
+	return append(stack, up...), "", nil
 }
 
 // Unlanded lists finished tasks not yet in a workspace's line, parents first.

@@ -358,3 +358,26 @@ func TestDependencyView(t *testing.T) {
 		t.Errorf("esc: focus %v selected %s", m.focus, m.current().ID)
 	}
 }
+
+func TestEscAsksBeforeDiscarding(t *testing.T) {
+	m := newModel(scratch(t), ScreenBoard, "builtin_log_compact")
+	m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	load(t, m)
+
+	press(t, m, "n", "esc")
+	if m.mode != modeNormal {
+		t.Fatal("an untouched form should close at once")
+	}
+	press(t, m, "n", "x", "esc")
+	if m.mode != modeNew || m.flash == "" {
+		t.Fatal("first esc should warn and keep the form")
+	}
+	press(t, m, "y", "esc")
+	if m.mode != modeNew {
+		t.Fatal("typing should disarm esc")
+	}
+	press(t, m, "esc")
+	if m.mode != modeNormal {
+		t.Fatal("second esc should discard")
+	}
+}

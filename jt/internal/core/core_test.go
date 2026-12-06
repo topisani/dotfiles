@@ -50,6 +50,17 @@ func TestSetBodyKeepsSubject(t *testing.T) {
 	}
 }
 
+func TestSetNoteAppends(t *testing.T) {
+	r := repo(t)
+	id := newTask(t, r, NewOpts{Summary: "t", Body: "first"})
+	if _, err := r.Set(id, [][2]string{{"note", "second\n"}, {"status", "todo"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := load(t, r).ByID[id].Msg.Detail; got != "first\n\nsecond" {
+		t.Errorf("detail %q", got)
+	}
+}
+
 func TestForkRoundTrip(t *testing.T) {
 	m := ParseMessage("t\n\nintro\n\nTask-Status: blocked\n")
 	m.appendSection(FormatFork("Which store?", []string{"sqlite", "flat files"}, 2))
@@ -198,6 +209,41 @@ func TestStartBlockerKeepsDependentEdge(t *testing.T) {
 	}
 	if got := load(t, r).ByID[y].Needs; got != x {
 		t.Errorf("Y needs %q, want %q", got, x)
+	}
+}
+
+func TestStartLiftsBuriedEmptyTask(t *testing.T) {
+	r := repo(t)
+	x := newTask(t, r, NewOpts{Summary: "X"})
+	y := newTask(t, r, NewOpts{Summary: "Y", Blockers: []string{x}})
+	// Work lands on top of the still-empty X.
+	mustRun(t, r, "new", x, "--quiet", "-m", "more work")
+	write(t, r, "more.txt", "m\n")
+	mustRun(t, r, "new", "--quiet")
+	if _, err := r.Start(x, StartOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := parentsOf(t, r, x); got != "more work" {
+		t.Errorf("X on %q", got)
+	}
+	if got := load(t, r).ByID[y].Needs; got != x {
+		t.Errorf("Y needs %q, want %q", got, x)
+	}
+}
+
+func TestStartRefusesBuriedTaskWithCode(t *testing.T) {
+	r := repo(t)
+	x := newTask(t, r, NewOpts{Summary: "X"})
+	mustRun(t, r, "edit", x, "--quiet")
+	write(t, r, "x.txt", "x\n")
+	mustRun(t, r, "new", "--quiet", "-m", "more work")
+	write(t, r, "more.txt", "m\n")
+	mustRun(t, r, "new", "--quiet")
+	if _, err := r.Start(x, StartOpts{}); err == nil || !strings.Contains(err.Error(), "buried") {
+		t.Errorf("started a buried task: %v", err)
+	}
+	if got := load(t, r).ByID[x].Status; got != "todo" {
+		t.Errorf("X is %s", got)
 	}
 }
 
@@ -395,6 +441,46 @@ func TestLandConverges(t *testing.T) {
 	}
 }
 
+// A worker's own commits under and over its task (a budget raise in its own
+// commit) land with it; its lane's empty @ and other tasks don't.
+func TestLandCarriesSideCommits(t *testing.T) {
+	r := repo(t)
+	id := newTask(t, r, NewOpts{Summary: "feature"})
+	newTask(t, r, NewOpts{Summary: "other"})
+	lp, _, err := r.Lane("w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lane := Repo{Dir: lp}
+	if _, err := lane.Start(id, StartOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, lane, "new", "--quiet", "--insert-before", id, "-m", "prep")
+	write(t, lane, "prep.txt", "p\n")
+	mustRun(t, lane, "edit", "--quiet", id)
+	write(t, lane, "f.txt", "f\n")
+	mustRun(t, lane, "new", "--quiet", "-m", "size: raise")
+	write(t, lane, "budget.txt", "b\n")
+	mustRun(t, lane, "new", "--quiet")
+	if _, err := lane.Finish(id, FinishOpts{NoVerify: true}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.Land(id, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Note, "2 side commit") {
+		t.Errorf("note %q", res.Note)
+	}
+	line := mustRun(t, r, "log", "-r", "::@- ~ root()", "--no-graph", "-T", `description.first_line() ++ "\n"`)
+	if want := "size: raise\nfeature\nprep\nbase\n"; line != want {
+		t.Errorf("line %q, want %q", line, want)
+	}
+	if strings.Contains(line, "other") {
+		t.Errorf("landed another task: %q", line)
+	}
+}
+
 func TestNextAndCheck(t *testing.T) {
 	r := repo(t)
 	doing := newTask(t, r, NewOpts{Summary: "in flight", Scope: "src/core"})
@@ -552,5 +638,42 @@ func TestVerifyCachedByTree(t *testing.T) {
 	}
 	if r.Verify(true); runs() != 3 {
 		t.Fatalf("force must verify again, runs %d", runs())
+	}
+}
+
+func TestMarkPassedSkipsVerify(t *testing.T) {
+	r := repo(t)
+	count := filepath.Join(t.TempDir(), "runs")
+	if err := r.SetConfig("jt.verify", "echo x >> "+count); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(r.Dir, "f"), []byte("marked"), 0o644)
+	if err := r.MarkPassed(); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := r.Verify(false); err != nil || !rep.Cached {
+		t.Fatalf("a marked tree must not verify again: %v %+v", err, rep)
+	}
+	os.WriteFile(filepath.Join(r.Dir, "f"), []byte("changed"), 0o644)
+	if rep, _ := r.Verify(false); rep.Cached {
+		t.Fatal("a tree changed after the mark must verify again")
+	}
+}
+
+// A verify command whose first step marks the pass ("just test-fast" ending in
+// "jt verify --passed") mustn't pass the steps after it.
+func TestMarkPassedInsideVerifyIsIgnored(t *testing.T) {
+	r := repo(t)
+	if err := r.SetConfig("jt.verify", "true"); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(r.Dir, "f"), []byte("x"), 0o644)
+	t.Setenv(verifyingEnv, "1")
+	if err := r.MarkPassed(); err != nil {
+		t.Fatal(err)
+	}
+	os.Unsetenv(verifyingEnv)
+	if rep, err := r.Verify(false); err != nil || rep.Cached {
+		t.Fatalf("marked from inside a verify run: %v %+v", err, rep)
 	}
 }

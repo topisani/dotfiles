@@ -385,6 +385,9 @@ func (m *Model) listPane(w, h int) []string {
 	if m.lanes {
 		title = boldStyle.Render("Lanes")
 	}
+	if m.recent() {
+		title = boldStyle.Render("Recently done")
+	}
 	if t := m.focused(); t != nil {
 		title = boldStyle.Render("Subtasks") + dimStyle.Render(" "+ratio(allDeps(m.board, t))+" finished")
 	}

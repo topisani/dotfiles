@@ -23,13 +23,13 @@ For {{if gt (len .Tasks) 1}}each task{{else}}the task{{end}}:
 
 Rules:
 
-- jj only, never `git commit`. Don't run `jj describe` on a task: it can wipe the trailers jt stores its state in. Use `jt finish -m`, or `jt set {{.Ref}} body=-` (stdin) mid-task.
+- jj only, never `git commit`. Don't run `jj describe` on a task: it can wipe the trailers jt stores its state in. Use `jt finish -m`, or `jt set {{.Ref}} note=-` (stdin, appends) mid-task.
 - Don't squash, move bookmarks, or rebase other changes.
 - A fork that's genuinely the user's call: `jt block {{.Ref}} "<question>" -o "<option>" -o "<option>" --recommend N`, then return. Resolve it yourself when the answer is discoverable, and say why in the message.
 - Before introducing a new name (function, flag, field, concept), search for an existing mechanism that already does it. Use it if found; if not, say so in the message.
-- Every turn re-sends your whole context, so make each one count. Navigate with the code-graph tools (graft) when available, otherwise Read (with offset/limit for big files), not `sed -n`/`cat` slices. Edit with the Edit tool, never by rewriting files from Python or shell heredocs. Edit only accepts files opened with Read in this session, so a file you looked at through the shell must be Read before you can Edit it: Read it, don't route around it. Run builds and tests with output trimmed to the failure (`2>&1 | tail -40`).
-- Your context is getting long (many dozens of turns, still not close)? Don't push on: `jt set {{.Ref}} body=-` with what you learned and what's left, `jt set {{.Ref}} status=todo`, and return. A fresh worker with your notes is cheaper than you continuing.
+- Every turn re-sends your whole context, so make each one count. If graft tools are listed (often deferred: load them all in one ToolSearch call first), locate code with them instead of rounds of grep; their file:line points at the main checkout, so Read the file in your workspace before editing. Otherwise Read (with offset/limit for big files), not `sed -n`/`cat` slices. Edit with the Edit tool, never by rewriting files from Python or shell heredocs. Edit only accepts files opened with Read in this session, so a file you looked at through the shell must be Read before you can Edit it: Read it, don't route around it. Run builds and tests with output trimmed to the failure (`2>&1 | tail -40`). Builds, `jt verify` and `jt finish` can take minutes: give those Bash calls `timeout: 600000` so they stay in the foreground, rather than polling a backgrounded run with sleep loops.
+- Your context is getting long (jt says so after a tool call once it passes the hand-back size; otherwise many dozens of turns), and `jt finish` isn't a few turns away? Don't push on: `jt set {{.Ref}} note=-` with what you learned and what's left, `jt set {{.Ref}} status=todo`, and return. A fresh worker with your notes is cheaper than you continuing.
 - Something unrelated noticed: `jt new "<summary, 80 characters at most>" -s <scope> --body "<detail>"` and carry on.
-- Much bigger than it looked: `jt set {{.Ref}} body=-` with what you learned, `jt set {{.Ref}} status=todo`, and return. A task left `doing` is invisible to the next run.
+- Much bigger than it looked: `jt set {{.Ref}} note=-` with what you learned, `jt set {{.Ref}} status=todo`, and return. A task left `doing` is invisible to the next run.
 
 Return **at most 3 lines per task**: change id, done/testing/blocked, one line of what changed and why. No diffs, no file contents, no play-by-play. That belongs in the commit message.

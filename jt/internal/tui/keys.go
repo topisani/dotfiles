@@ -44,7 +44,7 @@ var keys = keyMap{
 	Tree:       bind("t", "tree/lanes", "t"),
 	Deps:       bind("T", "subtasks", "T"),
 	Filter:     bind("f", "filter", "f"),
-	FilterN:    bind("1-4", "pick filter", "1", "2", "3", "4"),
+	FilterN:    bind("1-5", "pick filter", "1", "2", "3", "4", "5"),
 	Search:     bind("/", "search", "/"),
 	Help:       bind("?", "help", "?"),
 	Refresh:    bind("r", "refresh", "r"),

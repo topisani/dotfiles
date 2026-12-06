@@ -78,7 +78,7 @@ func rootCmd() *cobra.Command {
 		tuiCmd(), listCmd(), jsonCmd(), statusCmd(), showCmd(), evoCmd(), tipCmd(), uiCmd(),
 		startCmd(), finishCmd(), doneCmd(), blockCmd(), verifyCmd(),
 		newCmd(), setCmd(), needsCmd(), deferCmd(), decideCmd(), reopenCmd(), stripCmd(),
-		nextCmd(), briefCmd(), checkCmd(), reapCmd(), laneCmd(), landCmd(), installCmd(),
+		nextCmd(), briefCmd(), checkCmd(), reapCmd(), laneCmd(), landCmd(), installCmd(), hookCmd(),
 	} {
 		root.AddCommand(c)
 	}
@@ -624,17 +624,24 @@ func blockCmd() *cobra.Command {
 
 func verifyCmd() *cobra.Command {
 	var set string
-	var force bool
+	var force, passed bool
 	c := group("work", &cobra.Command{
 		Use:   "verify",
 		Short: "run the repo's verify command, reporting only pass or the failure tail",
 		Long: `Run jt.verify at the workspace root, reporting only pass or the failure tail.
 A tree that already passed (same parents, same diff) isn't run again, so verifying
-before "jt finish" costs nothing extra; --force runs it anyway.`,
+before "jt finish" costs nothing extra; --force runs it anyway.
+
+--passed records the current tree as passed without running anything. It is for
+the verify command to call as its last step (reached only when everything before
+it passed), so running that command directly counts too.`,
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			if set != "" {
 				return repo.SetConfig("jt.verify", set)
+			}
+			if passed {
+				return repo.MarkPassed()
 			}
 			rep, err := repo.Verify(force)
 			if err != nil {
@@ -649,6 +656,7 @@ before "jt finish" costs nothing extra; --force runs it anyway.`,
 	})
 	c.Flags().StringVar(&set, "set", "", "store the command in this repo's jj config (jt.verify)")
 	c.Flags().BoolVar(&force, "force", false, "run even if this tree already passed")
+	c.Flags().BoolVar(&passed, "passed", false, "record this tree as passed, without running (for the verify command's last step)")
 	return c
 }
 
@@ -692,10 +700,11 @@ func newCmd() *cobra.Command {
 func setCmd() *cobra.Command {
 	return group("manage", &cobra.Command{
 		Use:   "set <id> key=value...",
-		Short: "update fields: status= priority= scope= summary= body= message= or any Trailer-Key=",
+		Short: "update fields: status= priority= scope= summary= body= note= message= or any Trailer-Key=",
 		Long: `Update fields. status, priority, scope and any other Trailer-Key are trailers; an
 empty value clears one. summary is the first line, body the detail below it (the
-same "body" as jt json), message both. body= and message= accept "-" for stdin.`,
+same "body" as jt json), message both. note= appends a paragraph to the body, for a
+retry's diagnosis or a handoff. body=, note= and message= accept "-" for stdin.`,
 		Args: cobra.MinimumNArgs(2),
 		ValidArgsFunction: func(c *cobra.Command, args []string, s string) ([]string, cobra.ShellCompDirective) {
 			if len(args) == 0 {
@@ -711,7 +720,7 @@ same "body" as jt json), message both. body= and message= accept "-" for stdin.`
 					out = append(out, "priority="+v)
 				}
 			} else {
-				out = []string{"status=", "priority=", "scope=", "summary=", "body=", "message="}
+				out = []string{"status=", "priority=", "scope=", "summary=", "body=", "note=", "message="}
 			}
 			return out, cobra.ShellCompDirectiveNoSpace | cobra.ShellCompDirectiveNoFileComp
 		},
@@ -722,7 +731,7 @@ same "body" as jt json), message both. body= and message= accept "-" for stdin.`
 				if !ok {
 					return fmt.Errorf("expected key=value, got '%s'", kv)
 				}
-				if lk := strings.ToLower(k); lk == "body" || lk == "message" {
+				if lk := strings.ToLower(k); lk == "body" || lk == "note" || lk == "message" {
 					text, err := textValue(v)
 					if err != nil {
 						return err

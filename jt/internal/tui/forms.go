@@ -24,6 +24,8 @@ const (
 	fieldCount
 )
 
+const defaultPriority = 2
+
 type newForm struct {
 	summary, scope, needs textinput.Model
 	body                  textarea.Model
@@ -33,7 +35,7 @@ type newForm struct {
 }
 
 func newNewForm(w, h int) newForm {
-	f := newForm{priority: 2}
+	f := newForm{priority: defaultPriority}
 	f.summary, f.scope, f.needs = textinput.New(), textinput.New(), textinput.New()
 	f.summary.Placeholder = "one line, what and why"
 	f.summary.CharLimit = core.MaxSummary
@@ -53,6 +55,11 @@ func (f *newForm) resize(w, h int) {
 	f.needs.SetWidth(fw)
 	f.body.SetWidth(max(min(w-4, 110), 20))
 	f.body.SetHeight(max(h-10, 3))
+}
+
+func (f *newForm) changed() bool {
+	return f.priority != defaultPriority ||
+		strings.TrimSpace(f.summary.Value()+f.scope.Value()+f.needs.Value()+f.body.Value()) != ""
 }
 
 // counter shows how much of the summary limit is used, warming up towards it.
@@ -106,7 +113,9 @@ func (m *Model) keyNew(k tea.KeyPressMsg) tea.Cmd {
 	s := k.String()
 	switch s {
 	case "esc":
-		m.mode = modeNormal
+		if m.mayDiscard(f.changed()) {
+			m.mode = modeNormal
+		}
 		return nil
 	case "tab":
 		f.focused = (f.focused + 1) % fieldCount
@@ -260,6 +269,9 @@ func (m *Model) openDecideText(moot bool) tea.Cmd {
 func (m *Model) keyDecideText(k tea.KeyPressMsg) tea.Cmd {
 	switch k.String() {
 	case "esc":
+		if !m.mayDiscard(strings.TrimSpace(m.decideText.Value()) != "") {
+			return nil
+		}
 		m.mode = modeDecide
 		m.decideText.Blur()
 		return nil

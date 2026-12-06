@@ -228,8 +228,9 @@ func landCmd() *cobra.Command {
 		Short: "move finished tasks from a lane into a workspace's line",
 		Long: `Insert finished tasks just before a workspace's @, in the order given (--all: every
 finished task not yet there, parents first), so they join that line and its tip
-advances. Stops with exit 1 at the first conflict. Clean is only textual, so run
-"jt verify" afterwards.`,
+advances. The worker's own commits under and over a task in its lane (not other
+tasks) come with it. Prints the new tip and any conflicted commits; stops with exit
+1 at the first conflict. Clean is only textual, so run "jt verify" afterwards.`,
 		ValidArgsFunction: completeTasks,
 		RunE: func(_ *cobra.Command, args []string) error {
 			if all {
