@@ -265,6 +265,8 @@ Item {
                                                 return drivesPanel;
                                             case "inhibit":
                                                 return inhibitPanel;
+                                            case "tuned":
+                                                return tunedPanel;
                                             case "audio":
                                                 return audioPanel;
                                             case "brightness":
@@ -288,6 +290,10 @@ Item {
                                         Component {
                                             id: inhibitPanel
                                             InhibitPanel {}
+                                        }
+                                        Component {
+                                            id: tunedPanel
+                                            TunedPanel {}
                                         }
                                         Component {
                                             id: audioPanel
@@ -370,6 +376,16 @@ Item {
                                 hasMenu: true
                                 expanded: root.panel === "inhibit"
                                 onClicked: root.togglePanel("inhibit")
+                            }
+                            QuickAction {
+                                readonly property var tuned: Services.Tuned
+                                visible: tuned.available
+                                icon: tuned.iconFor(tuned.active)
+                                text: "Power profile"
+                                detail: tuned.active || "None"
+                                hasMenu: true
+                                expanded: root.panel === "tuned"
+                                onClicked: root.togglePanel("tuned")
                             }
 
                             Repeater {

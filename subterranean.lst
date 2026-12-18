@@ -55,7 +55,6 @@
 ~/.config/systemd/user/quickshell.service;config/systemd/user/quickshell.service
 ~/.config/scripts;config/scripts
 ~/.config/systemd/user/jotta-systray.service;config/systemd/user/jotta-systray.service
-~/.config/autostart/tuned-indicator.desktop;config/autostart/tuned-indicator.desktop
 ~/.config/environment.d/ssh-agent.conf;config/environment.d/ssh-agent.conf
 ~/.config/systemd/user/battery-monitor.service;config/systemd/user/battery-monitor.service
 ~/.config/systemd/user/swayidle.service;config/systemd/user/swayidle.service
