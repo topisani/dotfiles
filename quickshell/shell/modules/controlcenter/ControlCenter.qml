@@ -79,11 +79,13 @@ Item {
         PanelWindow {
             id: overlayPanel
             // Mapping the window takes longer than the slide-in, so it stays mapped: while
-            // closed it is click-through, below everything, on the focused screen.
+            // closed it is click-through and transparent, on the focused screen. Not on the
+            // background layer: niri throttles covered surfaces to about a frame a second, which
+            // delays the next open.
             readonly property bool shown: root.shouldShow || root.panelOpacity > 0
             screen: (shown ? root.screen : null) ?? Services.Niri.focusedScreen
             mask: shown ? null : noInput
-            WlrLayershell.layer: shown ? WlrLayer.Overlay : WlrLayer.Background
+            WlrLayershell.layer: shown ? WlrLayer.Overlay : WlrLayer.Top
             WlrLayershell.focusable: shown
 
             Region {
