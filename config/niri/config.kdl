@@ -341,24 +341,6 @@ layer-rule {
     place-within-backdrop true
 }
 
-
-layer-rule {
-    match namespace="wofi"
-
-    shadow {
-        on
-        // off
-        softness 40
-        spread 5
-        offset x=0 y=5
-        draw-behind-window true
-        color "#00000064"
-        // inactive-color "#00000064"
-    }
-
-    geometry-corner-radius 12
-}
-
 layer-rule {
     match namespace="^wallpaper$"
     place-within-backdrop true
@@ -442,7 +424,6 @@ binds {
     Mod+e hotkey-overlay-title="Switch Window" { spawn-sh "echo launcher windows | nc -U --send-only $XDG_RUNTIME_DIR/quickshell-keys.sock"; }
     Mod+P { spawn-sh "echo bar | nc -U --send-only $XDG_RUNTIME_DIR/quickshell-keys.sock"; }
     Mod+Semicolon { spawn-sh "echo cc | nc -U --send-only $XDG_RUNTIME_DIR/quickshell-keys.sock"; }
-    // Mod+P { spawn "killall" "-SIGUSR1" "waybar"; }
     Mod+C { spawn "qalculate-qt"; }
 
     XF86AudioRaiseVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%+" "-l" "1.0"; }
