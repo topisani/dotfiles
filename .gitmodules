@@ -1,3 +1,6 @@
 [submodule "quickshell/qml-niri"]
 	path = quickshell/qml-niri
 	url = https://github.com/topisani/qml-niri.git
+[submodule "config/nvim/local/tokyonight.nvim"]
+	path = config/nvim/local/tokyonight.nvim
+	url = https://github.com/folke/tokyonight.nvim.git
