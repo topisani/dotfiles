@@ -21,3 +21,4 @@ model/stl=preflight.desktop
 image/png=qimgv.desktop
 x-scheme-handler/preflight=preFlightURLProtocol.desktop
 x-scheme-handler/claude-cli=claude-code-url-handler.desktop
+x-scheme-handler/nrfconnectfordesktop=nrfconnect-deeplink.desktop
