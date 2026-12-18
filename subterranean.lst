@@ -1,7 +1,5 @@
 ~/.config/kak;config/kak
 ~/.config/LyX;config/LyX
-~/.config/termite;config/termite
-~/.config/bspwm;config/bspwm
 ~/.bashrc;home/bashrc
 ~/.config/bash;config/bash
 ~/.bin;bin
@@ -12,11 +10,9 @@
 ~/.profile;home/profile
 ~/.xinitrc;home/xinitrc
 ~/.config/zathura;config/zathura
-~/.config/picom.conf;config/picom.conf
 ~/.config/kitty;config/kitty
 ~/.config/tmux;config/tmux
 ~/.config/colorschemes;config/colorschemes
-~/.config/sway;config/sway
 ~/.config/starship.toml;config/starship.toml
 ~/.config/rofi;config/rofi
 ~/.config/sidetree;config/sidetree
@@ -25,16 +21,12 @@
 ~/.config/zsh;config/zsh
 ~/.config/paru;config/paru
 ~/.config/wezterm;config/wezterm
-~/.config/swayr;config/swayr
 ~/.config/xkb;config/xkb
-~/.config/i3;config/i3
 ~/.config/xsettingsd;config/xsettingsd
 ~/.config/qalculate/qalc.cfg;config/qalculate/qalc.cfg
 ~/.ssh/config;home/ssh/config
 ~/.config/fontconfig;config/fontconfig
-~/.config/sov;config/sov
 ~/.config/mimeapps.list;config/mimeapps.list
-~/.config/hypr;config/hypr
 ~/.config/xdg-desktop-portal-wlr;config/xdg-desktop-portal-wlr
 ~/.config/alacritty;config/alacritty
 ~/.config/nvim;config/nvim
@@ -56,7 +48,6 @@
 ~/.config/ghostty;config/ghostty
 ~/.zsh_plugins.txt;home/zsh_plugins.txt
 ~/.config/xdg-desktop-portal;config/xdg-desktop-portal
-~/.config/uwsm;config/uwsm
 ~/.config/systemd/user/xsettingsd.service;config/systemd/user/xsettingsd.service
 ~/.config/nix;config/nix
 ~/.config/systemd/user/swaybg.service;config/systemd/user/swaybg.service
