@@ -5,9 +5,8 @@ import Quickshell
 import Quickshell.Io
 
 // Display brightness: internal panels through brightnessctl (sysfs backlight), external
-// monitors through ddcutil (DDC/CI VCP 0x10). ddcutil is slow (~0.3 s a call), so values are
-// read on detection and refresh() only, and writes are coalesced: at most one set runs per
-// display, and the last requested value is always written.
+// monitors through DDC/CI, by scripts/ddc-brightness.py. Values are read on detection and
+// refresh() only. Writes are coalesced, and the last requested value is always written.
 Singleton {
     id: root
 
@@ -57,12 +56,11 @@ Singleton {
         }
     }
 
-    // Detection runs at startup and when outputs change; it probes every I2C bus (~0.5 s).
+    // Detection runs at startup and when outputs change; it probes the GPU's I2C buses (~0.1 s).
     function detect() {
         if (!backlights.running)
             backlights.running = true;
-        if (!ddc.running)
-            ddc.running = true;
+        ddc.write("detect\n");
     }
 
     Component.onCompleted: detect()
@@ -82,17 +80,6 @@ Singleton {
 
     function _cmd(args: list<string>): list<string> {
         return root.dryRun ? ["sh", "-c", "sleep 0.3; echo \"[brightness dry run] $*\"", "sh", ...args] : args;
-    }
-
-    // "card1-DP-4" -> "DP-4"; falls back to matching niri outputs by serial, then model.
-    function _outputName(connector: string, model: string, serial: string): string {
-        const m = connector.match(/^card\d+-(.+)$/);
-        if (m)
-            return m[1];
-        const outputs = [];
-        for (let i = 0; i < Niri.outputs.count; i++)
-            outputs.push(Niri.outputs.get(i));
-        return (outputs.find(o => serial && o.serial === serial) ?? outputs.find(o => model && o.modelName === model))?.name ?? "";
     }
 
     function _internalOutputName(): string {
@@ -143,31 +130,35 @@ Singleton {
         }
     }
 
-    // ddcutil detect --terse: blank-line separated blocks, "Display N" for usable monitors
     Process {
         id: ddc
-        command: ["ddcutil", "detect", "--terse"]
-        stdout: StdioCollector {
-            onStreamFinished: {
-                const found = [];
-                for (const block of text.split(/\n\s*\n/)) {
-                    if (!/^\s*Display \d+/.test(block))
-                        continue;
-                    const field = key => block.match(new RegExp(`^\\s*${key}:\\s*(.*)$`, "m"))?.[1].trim() ?? "";
-                    const bus = field("I2C bus").match(/i2c-(\d+)/)?.[1];
-                    if (!bus)
-                        continue;
-                    const [mfg, model, serial] = field("Monitor").split(":");
-                    found.push({
+        running: true
+        command: ["python3", Quickshell.shellPath("scripts/ddc-brightness.py")]
+        stdinEnabled: true
+        onStarted: write("detect\n")
+        stdout: SplitParser {
+            onRead: line => {
+                const msg = JSON.parse(line);
+                if (msg.displays)
+                    root._sync("ddc", msg.displays.map(d => ({
                         kind: "ddc",
-                        device: bus,
-                        name: root._outputName(field("DRM connector"), model ?? "", serial ?? ""),
-                        label: model || mfg || `i2c-${bus}`
-                    });
-                }
-                root._sync("ddc", found);
+                        device: d.device,
+                        name: d.name,
+                        label: d.label
+                    })));
+                else
+                    root.displays.find(d => d.kind === "ddc" && d.device === msg.device)?._update(msg.value, msg.max);
             }
         }
+        stderr: SplitParser {
+            onRead: line => console.warn("ddc-brightness:", line)
+        }
+        onExited: restartDdc.start()
+    }
+    Timer {
+        id: restartDdc
+        interval: 5000
+        onTriggered: ddc.running = true
     }
 
     Component {
@@ -206,22 +197,26 @@ Singleton {
             if (reader.running)
                 return;
             _readAt = _sets;
-            reader.running = true;
+            if (kind === "ddc")
+                ddc.write(`read ${device}\n`);
+            else
+                reader.running = true;
         }
 
         function _flush() {
             if (writer.running || _target === _sent)
                 return;
             _sent = _target;
-            writer.command = root._cmd(kind === "ddc" ? ["ddcutil", "--bus", device, "--noverify", "setvcp", "10", String(_target)] : ["brightnessctl", "-q", "-d", device, "set", String(_target)]);
+            if (kind === "ddc" && !root.dryRun) {
+                ddc.write(`set ${device} ${_target}\n`);
+                return;
+            }
+            writer.command = root._cmd(kind === "ddc" ? ["ddc-brightness", device, String(_target)] : ["brightnessctl", "-q", "-d", device, "set", String(_target)]);
             writer.running = true;
         }
 
-        function _parse(text: string) {
-            // ddc: "VCP 10 C cur max"; backlight: "dev,backlight,cur,pct%,max"
-            const f = kind === "ddc" ? text.match(/^VCP 10 C (\d+) (\d+)/m)?.slice(1) : text.trim().split(",").filter((_, i) => i === 2 || i === 4);
-            const cur = parseInt(f?.[0]), max = parseInt(f?.[1]);
-            if (!(max > 0) || isNaN(cur))
+        function _update(cur: int, max: int) {
+            if (!(max > 0))
                 return;
             available = true;
             // Values set since the read started win over the read
@@ -233,9 +228,12 @@ Singleton {
         }
 
         readonly property Process reader: Process {
-            command: d.kind === "ddc" ? ["ddcutil", "--bus", d.device, "getvcp", "10", "--brief"] : ["brightnessctl", "-m", "-d", d.device, "info"]
+            command: ["brightnessctl", "-m", "-d", d.device, "info"]
             stdout: StdioCollector {
-                onStreamFinished: d._parse(text)
+                onStreamFinished: {
+                    const f = text.trim().split(",");
+                    d._update(parseInt(f[2]), parseInt(f[4]));
+                }
             }
             onExited: code => {
                 if (code !== 0)
