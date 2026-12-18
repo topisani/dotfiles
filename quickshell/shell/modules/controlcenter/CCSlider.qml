@@ -12,12 +12,19 @@ ClippingRectangle {
     property string rightText: ""
 
     radius: Config.cc.radius
-    height: Config.cc.iconSize + 2 * Config.cc.padding
+    // Height: a grid tile's, or Config.cc.rowHeight in menus
+    property real size: Config.cc.tileHeight
+    height: size
+    implicitHeight: size
     implicitWidth: row.implicitWidth
     color: "transparent"
     property bool disabled: false
+    // Live signal level from 0 to 1, drawn as a thin meter along the bottom; negative hides it
+    property real level: -1
 
     property alias value: slider.value
+    // Only on user input (drag, wheel), unlike valueChanged
+    signal moved
     // margin: 15
 
     SliderBar {
@@ -26,26 +33,44 @@ ClippingRectangle {
         trackColor: Config.theme.color.inactive
         highlightColor: root.disabled ? Config.theme.color.hover : Config.theme.color.active 
         radius: 0
+        onMoved: root.moved()
+    }
+
+    Rectangle {
+        visible: root.level >= 0
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        height: 3
+        width: parent.width * Math.max(0, root.level)
+        color: Config.theme.color.text
+        opacity: root.disabled ? 0.2 : 0.5
+
+        Behavior on width {
+            NumberAnimation {
+                duration: 60
+            }
+        }
     }
 
     RowLayout {
         id: row
         anchors.fill: parent
-        anchors.margins: Config.cc.padding
+        anchors.leftMargin: Config.cc.compactPadding + 4
+        anchors.rightMargin: Config.cc.compactPadding + 4
         SystemIcon {
             source: root.icon
-            size: Config.cc.iconSize
+            size: Config.cc.compactIconSize
             visible: root.icon
         }
         Text {
             color: Config.theme.color.text
-            font: Config.cc.font
+            font: Config.cc.fontSmall
             text: root.text
             Layout.fillWidth: true
         }
         Text {
             color: Config.theme.color.text
-            font: Config.cc.font
+            font: Config.cc.fontSmall
             text: root.rightText
         }
     }

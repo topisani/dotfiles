@@ -57,6 +57,7 @@ Singleton {
         actionIconsSupported: true
         persistenceSupported: true
         bodyMarkupSupported: true
+        inlineReplySupported: true
 
         onNotification: notification => {
             notification.tracked = true;
@@ -120,7 +121,12 @@ Singleton {
         signal closed
 
         function dismiss() {
-            base.dismiss();
+            // Invoking an action may already have closed it.
+            base?.dismiss();
+        }
+
+        function sendInlineReply(text: string) {
+            base.sendInlineReply(text);
         }
 
         function dismissPopup() {

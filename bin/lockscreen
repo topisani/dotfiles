@@ -1,76 +1,41 @@
 #!/bin/bash
+# Lock the session with the quickshell lockscreen, falling back to swaylock.
+#   lockscreen          lock immediately
+#   lockscreen --idle   lock with a grace period in which any input unlocks
 
-# _get_display_id_from_desc() {
-#   hyprctl monitors -j | jq -r ".[] | select(.description | contains(\"$1\")) | .name"
-# }
+qs_lock() { "$HOME/.dotfiles/quickshell/run.sh" ipc call lock "$@" 2>/dev/null; }
 
-# _wallpapers() {
-#  cat ~/.config/hypr/hyprpaper.conf | grep "^wallpaper" | cut -d= -f2 |
-#    while read line; do
-#      IFS=',' read -r -a args <<< "$line"
-#      output=${args[0]}
-#      wallpaper="${args[1]}"
-#      if [[ -z "$output" ]]; then
-#        echo -n "-i $wallpaper "
-#      else
-#        output=${output##desc:}
-#        output=$(_get_display_id_from_desc "$output")
-#        [[ -n "$output" ]] && echo -n "-i $output:$wallpaper "
-#      fi
-#    done
-# }
+fn=lock
+[[ "${1:-}" == "--idle" ]] && fn=lockIdle
 
-# _wallpapers
-
-
-# _get_display_id_from_desc 5NRBS83
-cmd="
-swaylock -fe
--i $HOME/.config/wallpapers/whale.png
---indicator-radius 100
---line-uses-inside
---inside-color 00000060
---ring-color 71ba5150
---key-hl-color 71ba51
---bs-hl-color f24130
---separator-color 71ba5150
---text-color ffffffB0
---ring-ver-color 00597350
---inside-ver-color 00293850
---text-ver-color FFFFFFB0
---ring-clear-color 00597350
---inside-clear-color 00293850
---text-clear-color FFFFFFB0
---ring-wrong-color f2413050
---inside-wrong-color d9281750
---text-wrong-color FFFFFFB0
-"
-
-# If swaylock-effects is installed, add the extra flags
-if swaylock --help 2>&1 | grep -q -- "--clock"; then
-    cmd="$cmd
---fade-in 1 
---effect-vignette 0.2:1 --grace 5
---clock 
---indicator
-    "
+if qs_lock "$fn"; then
+    # Wait until every output is covered, so before-sleep never suspends an unlocked screen.
+    for _ in $(seq 50); do
+        [[ "$(qs_lock isLocked)" == true ]] && exit 0
+        sleep 0.1
+    done
+    echo "quickshell lock did not become secure" >&2
+    exit 1
 fi
 
-echo $cmd
-
-if pgrep swaylock > /dev/null; then
-  echo "Lockscreen already started"
-else 
-  $cmd
-fi
-
-#--ring-color <color>              \
-# --ring-clear-color <color>        \
-# --ring-caps-lock-color <color>    \
-# --ring-ver-color <color>          \
-# --ring-wrong-color <color>        \
-# --separator-color <color>         \
-# --text-clear-color <color>        \
-# --text-caps-lock-color <color>    \
-# --text-ver-color <color>          \
-# --text-wrong-color <color>        \
+echo "quickshell unavailable, falling back to swaylock" >&2
+pgrep -x swaylock >/dev/null && exit 0
+exec swaylock -fe \
+    -i "$HOME/.config/wallpapers/whale.png" \
+    --indicator-radius 100 \
+    --line-uses-inside \
+    --inside-color 00000060 \
+    --ring-color 71ba5150 \
+    --key-hl-color 71ba51 \
+    --bs-hl-color f24130 \
+    --separator-color 71ba5150 \
+    --text-color ffffffB0 \
+    --ring-ver-color 00597350 \
+    --inside-ver-color 00293850 \
+    --text-ver-color FFFFFFB0 \
+    --ring-clear-color 00597350 \
+    --inside-clear-color 00293850 \
+    --text-clear-color FFFFFFB0 \
+    --ring-wrong-color f2413050 \
+    --inside-wrong-color d9281750 \
+    --text-wrong-color FFFFFFB0

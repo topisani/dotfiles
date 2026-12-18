@@ -8,6 +8,7 @@ import Quickshell.Widgets
 import Quickshell.Wayland
 import qs.modules.common
 import qs.modules.common.widgets
+import qs.services as Services
 
 Scope {
     id: root
@@ -17,30 +18,50 @@ Scope {
         objects: [Pipewire.defaultAudioSink]
     }
 
+    function show(what: string) {
+        kind = what;
+        shouldShowOsd = true;
+        hideTimer.restart();
+    }
+
     Connections {
-        target: Pipewire.defaultAudioSink?.audio
+        target: Pipewire.defaultAudioSink?.audio ?? null
 
         function onVolumeChanged() {
-            root.shouldShowOsd = true;
-            hideTimer.restart();
+            root.show("volume");
         }
 
         function onMutedChanged() {
-            root.shouldShowOsd = true;
-            hideTimer.restart();
+            root.show("volume");
         }
     }
 
+    Connections {
+        target: Services.Brightness
+
+        function onChanged() {
+            root.show("brightness");
+        }
+    }
+
+    // "volume" or "brightness"
+    property string kind: "volume"
+    readonly property bool isVolume: kind === "volume"
     readonly property real volume: Pipewire.defaultAudioSink?.audio.volume || 0
     readonly property bool muted: Pipewire.defaultAudioSink?.audio.muted || false
-    readonly property string iconSource: Config.audioIcon(volume, muted)
+    readonly property real brightness: Services.Brightness.primary?.value ?? 0
+
+    readonly property real value: isVolume ? volume : brightness
+    readonly property bool dimmed: isVolume && muted
+    readonly property string iconSource: isVolume ? Config.audioIcon(volume, muted) : brightness < 0.5 ? "brightness-low-symbolic" : "brightness-high-symbolic"
+    readonly property string label: isVolume ? Pipewire.defaultAudioSink?.nickname || Pipewire.defaultAudioSink?.description || "" : "Brightness"
 
     property bool shouldShowOsd: false
     property real panelOpacity: root.shouldShowOsd ? 1.0 : 0
 
     Behavior on panelOpacity {
         NumberAnimation {
-            duration: 100
+            duration: Config.theme.animationDuration
         }
     }
 
@@ -57,8 +78,7 @@ Scope {
         active: root.shouldShowOsd || root.panelOpacity > 0
 
         PanelWindow {
-            // Since the panel's screen is unset, it will be picked by the compositor
-            // when the window is created. Most compositors pick the current active monitor.
+            screen: Services.Niri.focusedScreen
 
             anchors.right: true
             anchors.bottom: true
@@ -74,65 +94,81 @@ Scope {
             // An empty click mask prevents the window from blocking mouse events.
             mask: Region {}
 
-            ClippingRectangle {
-                anchors.centerIn: parent
+            Rectangle {
                 id: panel
-                radius: 5
-                color: "transparent"
-                width: 400
-                implicitHeight: 50
+                anchors.centerIn: parent
+                radius: Config.theme.radiusLarge
+                color: Config.osd.backgroundColor
+                border.width: Config.theme.borderWidth
+                border.color: Config.theme.color.border
+                width: Config.osd.width
+                implicitHeight: content.implicitHeight + 2 * Config.popup.padding
                 opacity: root.panelOpacity
 
                 layer.enabled: true
                 layer.effect: MultiEffect {
                     shadowEnabled: true
-                    // The vertical offset makes the shadow slightly more prominent
-                    shadowVerticalOffset: 0
-                    shadowHorizontalOffset: 0
                     shadowBlur: 1
                     blurMultiplier: 1
-                    shadowColor: "#40000000"
+                    shadowColor: Config.theme.color.shadowSoft
                 }
 
-                Rectangle {
+                RowLayout {
+                    id: content
                     anchors.fill: parent
-                    color: Config.osd.progressTrackColor
+                    anchors.margins: Config.popup.padding
+                    spacing: Config.popup.padding
 
                     Rectangle {
-                        visible: !root.muted
-                        width: Math.min(root.volume, 1.0) * parent.width
-                        color: Config.osd.progressBarColor
-                        height: parent.height
-                    }
-
-                    RowLayout {
-                        anchors {
-                            fill: parent
-                            leftMargin: 15
-                            rightMargin: 15
-                        }
-
-                        spacing: 10
+                        implicitWidth: 40
+                        implicitHeight: 40
+                        radius: Config.theme.radius
+                        color: root.dimmed ? Config.theme.color.inactive : Config.theme.color.active
 
                         SystemIcon {
-                            size: 30
+                            anchors.centerIn: parent
+                            size: Config.cc.iconSize
                             source: root.iconSource
                         }
+                    }
 
-                        Text {
-                            Layout.horizontalStretchFactor: 2
-                            Layout.fillWidth: true
-                            verticalAlignment: Text.AlignVCenter
-                            text: Pipewire.defaultAudioSink.nickname || Pipewire.defaultAudioSink.description
-                            color: Config.osd.textColor
-                            font: Config.osd.font
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 8
+
+                        RowLayout {
+                            Text {
+                                Layout.fillWidth: true
+                                elide: Text.ElideRight
+                                text: root.label
+                                color: Config.osd.textColor
+                                font: Config.osd.font
+                            }
+                            Text {
+                                text: root.dimmed ? "Muted" : `${Math.round(root.value * 100)}%`
+                                color: root.dimmed ? Config.theme.color.textMuted : Config.osd.textColor
+                                font: Config.osd.font
+                            }
                         }
 
-                        Text {
-                            verticalAlignment: Text.AlignVCenter
-                            text: root.muted ? "Muted" : `${Math.round(root.volume * 100)}%`
-                            color: Config.osd.textColor
-                            font: Config.osd.font
+                        Rectangle {
+                            Layout.fillWidth: true
+                            implicitHeight: 6
+                            radius: 3
+                            color: Config.osd.progressTrackColor
+
+                            Rectangle {
+                                width: Math.min(root.value, 1.0) * parent.width
+                                height: parent.height
+                                radius: parent.radius
+                                color: root.dimmed ? Config.theme.color.hover : Config.osd.progressBarColor
+
+                                Behavior on width {
+                                    NumberAnimation {
+                                        duration: Config.theme.animationDuration
+                                    }
+                                }
+                            }
                         }
                     }
                 }

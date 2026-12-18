@@ -32,7 +32,7 @@ Investigate, then come back with: what you found and whether the premise holds; 
 
 ### Finish
 
-`jt finish <id> -m "<message>"`. The message is the change and its motivation as the code ended up, not a log of the work. It runs the repo's verify command (`jt.verify`; if it warns none is configured, run the one from `CLAUDE.md` yourself first) and refuses on failure or an empty change. Needs my eyes (UI, anything verify can't judge)? Add `--testing "<what to look at>"` and it waits for me.
+`jt finish <id> -m "<message>"`. The message is the change and its motivation as the code ended up, not a log of the work. It runs the repo's verify command (`jt.verify`; if it warns none is configured, run the one from `CLAUDE.md` yourself first) and refuses on failure or an empty change. Add `--testing "<what to look at>"` only for one specific thing I must judge that no test can (a sound, a feel on the hardware), never a general "confirm it works"; otherwise it's done.
 
 Don't use `jj describe` on a task: it can wipe the trailers. Don't squash, rebase other changes, or move bookmarks.
 

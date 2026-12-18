@@ -204,6 +204,7 @@ FocusScope {
 
         Rectangle {
             anchors.fill: parent
+            radius: Config.theme.radius
             color: (item.isCurrent) ? Config.menu.hoverBackground : "transparent"
         }
 
@@ -277,7 +278,7 @@ FocusScope {
             focus: true
             x: -(submenuPopup.width + 2)
             y: 0
-            padding: Config.cc.padding
+            padding: Config.popup.padding
             closePolicy: Popup.NoAutoClose
 
             onOpened: {
@@ -287,10 +288,10 @@ FocusScope {
             }
 
             background: Rectangle {
-                color: Config.cc.menuBackground
-                radius: Config.cc.radius
-                border.width: 1
-                border.color: Config.theme.color.inactive
+                color: Config.theme.color.surface
+                radius: Config.popup.radius
+                border.width: Config.theme.borderWidth
+                border.color: Config.theme.color.border
             }
 
             contentItem: Loader {

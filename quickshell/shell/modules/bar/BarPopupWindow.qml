@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Window
 import QtQuick.Controls
-import QtQuick.Effects
 import Quickshell.Widgets
 import qs.modules.common
 
@@ -44,12 +43,9 @@ Item {
         onClosed: popupLoader.active = false
         onOpened: if (popupLoader.item) popupLoader.item.forceActiveFocus()
 
-        readonly property real shadowSize: 50
         contentWidth: popupPanel.implicitWidth
-        // contentHeight: popupPanel.implicitHeight
+        // Fixed tall window, so content can grow without resizing the popup
         contentHeight: Math.max(1000, popupPanel.implicitHeight);
-        // padding: shadowSize
-        // padding: 0
         topPadding: 0
         y: parent.height
 
@@ -80,29 +76,14 @@ Item {
         ClippingWrapperRectangle {
             id: popupPanel
 
-            // x: popup.shadowSize
-            // y: -popup.shadowSize
-
-            radius: 5
-            color: Config.cc.menuBackground // Config.cc.backgroundColor
-            margin: 10
+            radius: Config.popup.radius
+            color: Config.theme.color.surface
+            margin: Config.popup.padding
             implicitHeight: popupLoader.implicitHeight + margin * 2
-            implicitWidth: Math.max(popupLoader.implicitWidth + margin * 2, 400)
+            implicitWidth: Math.max(popupLoader.implicitWidth + margin * 2, Config.popup.minWidth)
             border {
-                width: 1
-                color: Config.theme.color.inactive
-            }
-            // implicitHeight: 500
-            layer.enabled: false
-            layer.effect: MultiEffect {
-                shadowEnabled: true
-                // The vertical offset makes the shadow slightly more prominent
-                shadowVerticalOffset: 0
-                shadowHorizontalOffset: 0
-                shadowBlur: 1
-                blurMultiplier: 1
-                shadowColor: Config.theme.color.shadow
-                opacity: popup.opacity
+                width: Config.theme.borderWidth
+                color: Config.theme.color.border
             }
 
             Loader {

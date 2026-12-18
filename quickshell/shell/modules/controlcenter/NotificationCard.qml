@@ -8,24 +8,27 @@ import qs.modules.common
 import qs.modules.common.utils as Qsu
 import qs.modules.common.widgets
 
-ClippingRectangle {
+// Layout: app line (icon, name, time, close), then summary and body with an optional
+// image on the right, an optional progress bar, and action buttons.
+Rectangle {
     id: root
     required property Notifications.Notification notification
+    // Close on click (after running the default action, if any).
+    property bool dismissOnClick: false
     readonly property string image: Notifications.getImage(notification)
     readonly property string appIcon: Notifications.getAppIcon(notification)
     readonly property bool urgent: notification.urgency == NotificationUrgency.Critical
     readonly property var defaultAction: Array.from(root.notification.actions.values()).find(a => a.identifier == "default")
     readonly property var progressValue: root.notification.hints["value"]
+    readonly property var visibleActions: Array.from(root.notification.actions.values()).filter(a => a.text != "" && a.identifier != "default")
 
-    radius: Config.cc.radius
-    implicitWidth: col.implicitWidth
-    implicitHeight: col.implicitHeight
-    border.color: urgent ? Config.theme.color.errorMuted : Config.cc.borderColor
-    border.width: Config.cc.borderWidth
+    radius: Config.theme.radiusLarge
+    implicitWidth: col.implicitWidth + 2 * col.anchors.margins
+    implicitHeight: col.implicitHeight + 2 * col.anchors.margins
+    border.color: urgent ? Config.theme.color.error : Config.theme.color.border
+    border.width: Config.theme.borderWidth
     border.pixelAligned: true
-
-    color: hover.hovered ? Config.theme.color.inactive : Config.cc.menuBackground
-    // color: urgent ? "#4D2925" : Config.cc.menuBackground
+    color: hover.hovered ? Config.theme.color.inactive : Config.theme.color.surface
 
     Behavior on color {
         ColorAnimation {
@@ -33,127 +36,191 @@ ClippingRectangle {
         }
     }
 
+    function sendReply() {
+        if (reply.text)
+            root.notification.sendInlineReply(reply.text);
+    }
+
     HoverHandler {
         id: hover
-        enabled: root.defaultAction != null
+        enabled: root.defaultAction != null || root.dismissOnClick
     }
 
     TapHandler {
-        enabled: root.defaultAction != null
-        onTapped: root.defaultAction?.invoke()
+        enabled: hover.enabled
+        onTapped: {
+            const notification = root.notification;
+            const action = root.defaultAction;
+            action?.invoke();
+            // Invoking an action already closes a non-resident notification.
+            if (root.dismissOnClick && (!action || notification.resident))
+                notification.dismiss();
+        }
     }
 
     ColumnLayout {
         id: col
         anchors.fill: parent
-        spacing: 0
+        anchors.margins: Config.cc.padding + 2
+        spacing: Config.popup.spacing
 
+        // App line
         RowLayout {
-            Image {
-                source: root.image
-                visible: root.image
-                Layout.preferredWidth: col.width * 0.2
-                Layout.preferredHeight: 30
-                Layout.fillHeight: true
-                fillMode: Image.PreserveAspectCrop
+            Layout.fillWidth: true
+            spacing: Config.popup.spacing
+
+            SystemIcon {
+                size: 16
+                source: root.appIcon
+                visible: isValid
             }
-
-            Item {
-                id: paddedContents
+            Text {
                 Layout.fillWidth: true
-                // Layout.margins: Config.cc.padding
-                implicitWidth: paddedLayout.implicitWidth + 2 * paddedLayout.anchors.margins
-                implicitHeight: paddedLayout.implicitHeight  + 2 * paddedLayout.anchors.margins
-                
-                Rectangle {
-                    id: progressBar
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    width: parent.width * root.progressValue / 100
-                    color: Config.theme.color.inactive
-                }
-                
-                ColumnLayout {
-                    anchors.fill: parent
-                    anchors.margins: Config.cc.padding
-                    id: paddedLayout
-                    
-                    RowLayout {
-
-                        SystemIcon {
-                            size: Config.cc.iconSize
-                            source: root.appIcon
-                            visible: source
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: root.notification.summary
-                            font: Config.cc.font
-                            color: Config.theme.color.text
-                            wrapMode: Text.Wrap
-                        }
-
-                        CCButton {
-                            icon: "gtk-close"
-                            padding: 2
-                            iconSize: Config.cc.iconSize * 0.75
-                            onClicked: root.notification.dismiss()
-                        }
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: text
-                        text: root.notification.body.replace(/\n/g, '<br/>')
-                        font: Config.cc.fontSmall
-                        color: Config.theme.color.text
-                        wrapMode: Text.Wrap
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Text {
-                            Layout.fillWidth: true
-                            visible: text
-                            text: root.notification.appName
-                            font: Config.cc.fontSmall
-                            color: Config.theme.color.textMuted
-                        }
-                        Text {
-                            horizontalAlignment: Qt.AlignRight
-                            visible: text
-                            text: Qsu.Utils.formatTimestamp(root.notification.timestamp)
-                            font: Config.cc.fontSmall
-                            color: Config.theme.color.textMuted
-                        }
-                    }
-                }
+                text: root.notification.appName || "Notification"
+                elide: Text.ElideRight
+                font: Config.cc.fontSmall
+                color: root.urgent ? Config.theme.color.error : Config.theme.color.textMuted
+            }
+            Text {
+                text: Qsu.Utils.formatTimestamp(root.notification.timestamp)
+                font: Config.cc.fontSmall
+                color: Config.theme.color.textMuted
+            }
+            CloseButton {
+                onClicked: root.notification.dismiss()
             }
         }
 
         RowLayout {
             Layout.fillWidth: true
-            visible: root.notification.actions
-            spacing: Config.cc.borderWidth
+            spacing: Config.cc.padding
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignTop
+                spacing: 2
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.notification.summary
+                    font: Config.cc.fontHeading
+                    color: Config.theme.color.text
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: text
+                    text: root.notification.body.replace(/\n/g, '<br/>')
+                    font: Config.cc.fontSmall
+                    color: Qsu.ColorUtils.mix(Config.theme.color.text, Config.theme.color.textMuted, 0.3)
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 6
+                    elide: Text.ElideRight
+                    onLinkActivated: link => Qt.openUrlExternally(link)
+                }
+            }
+
+            ClippingRectangle {
+                visible: root.image
+                Layout.alignment: Qt.AlignTop
+                implicitWidth: 56
+                implicitHeight: 56
+                radius: Config.theme.radius
+                color: "transparent"
+
+                Image {
+                    anchors.fill: parent
+                    source: root.image
+                    fillMode: Image.PreserveAspectCrop
+                    sourceSize.width: 112
+                    sourceSize.height: 112
+                }
+            }
+        }
+
+        // Progress, for notifications with a "value" hint
+        Rectangle {
+            Layout.fillWidth: true
+            visible: root.progressValue !== undefined
+            implicitHeight: 4
+            radius: 2
+            color: Config.theme.color.inactive
+
+            Rectangle {
+                width: parent.width * Math.max(0, Math.min(1, (root.progressValue ?? 0) / 100))
+                height: parent.height
+                radius: parent.radius
+                color: Config.theme.color.active
+            }
+        }
+
+        // Inline reply (e.g. a pairing PIN)
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: 2
+            visible: root.notification.hasInlineReply
+            spacing: Config.popup.spacing
+
+            CCTextField {
+                id: reply
+                Layout.fillWidth: true
+                placeholderText: root.notification.inlineReplyPlaceholder || "Reply"
+                font: Config.cc.fontSmall
+                onAccepted: root.sendReply()
+            }
+            CCButton {
+                compact: true
+                state: true
+                text: "Send"
+                font: Config.cc.fontSmall
+                onClicked: root.sendReply()
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: 2
+            visible: root.visibleActions.length > 0
+            spacing: Config.popup.spacing
             uniformCellSizes: true
 
             Repeater {
-                model: root.notification.actions
+                model: root.visibleActions
                 CCButton {
                     required property NotificationAction modelData
-                    visible: modelData.text != ""
                     Layout.fillWidth: true
-                    radius: 0
-
+                    compact: true
                     text: modelData.text
                     font: Config.cc.fontSmall
-                    icon: root.notification.hasActionIcons ? (modelData.identifier || null) : null;
-
+                    icon: root.notification.hasActionIcons ? modelData.identifier : ""
                     onClicked: modelData.invoke()
                 }
             }
+        }
+    }
+
+    component CloseButton: Rectangle {
+        id: close
+        signal clicked
+        implicitWidth: 20
+        implicitHeight: 20
+        radius: Config.theme.radius
+        color: closeArea.containsMouse ? Config.theme.color.hover : "transparent"
+
+        SystemIcon {
+            anchors.centerIn: parent
+            size: 14
+            source: "window-close-symbolic"
+        }
+        MouseArea {
+            id: closeArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: close.clicked()
         }
     }
 }

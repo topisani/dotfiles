@@ -3,8 +3,14 @@ import QtQuick.Layouts
 import Quickshell
 import qs.modules.common
 import qs.services
+import Niri 0.1 as N
 
 Rectangle {
+    id: root
+
+    // Niri output (connector) name to show workspaces for; empty shows all.
+    property string output
+
     color: Config.theme.color.background
     width: rowLayout.implicitWidth
 
@@ -22,7 +28,10 @@ Rectangle {
             spacing: 5
 
             Repeater {
-                model: Niri.workspaces
+                model: N.WorkspaceFilterModel {
+                    sourceModel: Niri.workspaces
+                    output: root.output
+                }
 
                 MouseArea {
                     implicitWidth: Config.workspaces.icon.scale * Config.theme.widget.size

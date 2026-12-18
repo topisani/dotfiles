@@ -1,50 +1,96 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Window
 import QtQuick.Controls
-import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
-import Quickshell.Widgets
-import Quickshell.Wayland
 import qs.modules.common
-import qs.modules.common.utils
-import qs.modules.controlcenter
-import qs.services as Services
 
 ColumnLayout {
+    id: root
+    spacing: Config.popup.spacing
 
     SystemClock {
         id: clock
         precision: SystemClock.Seconds
     }
 
-    Text {
+    // Month shown in the grid, as an offset from the current month
+    property int monthOffset: 0
+    readonly property date shown: new Date(clock.date.getFullYear(), clock.date.getMonth() + monthOffset, 1)
+
+    RowLayout {
         Layout.fillWidth: true
-        Layout.bottomMargin: Config.cc.padding
-        text: Qt.formatDateTime(clock.date, "dddd, MMMM d, yyyy  hh:mm:ss")
-        font: Config.cc.font
-        color: Config.theme.color.text
-        horizontalAlignment: Text.AlignHCenter
+        spacing: Config.cc.padding
+
+        Text {
+            text: Qt.formatDateTime(clock.date, "hh:mm:ss")
+            color: Config.theme.color.text
+            font.family: Config.theme.font.family
+            font.pointSize: 22
+            font.features: { "tnum": 1 }
+            font.bold: true
+        }
+        ColumnLayout {
+            Layout.alignment: Qt.AlignBottom
+            Layout.bottomMargin: 3
+            spacing: 0
+            Text {
+                text: Qt.formatDateTime(clock.date, "dddd")
+                color: Config.theme.color.active
+                font: Config.cc.fontHeading
+            }
+            Text {
+                text: Qt.formatDateTime(clock.date, "d MMMM yyyy")
+                color: Config.theme.color.textMuted
+                font: Config.cc.fontSmall
+            }
+        }
+    }
+
+    // Month navigation
+    RowLayout {
+        Layout.fillWidth: true
+        Layout.topMargin: Config.popup.padding
+
+        Text {
+            Layout.fillWidth: true
+            text: Qt.formatDate(root.shown, "MMMM yyyy")
+            color: Config.theme.color.text
+            font: Config.cc.fontHeading
+        }
+        NavButton {
+            text: "‹"
+            onClicked: root.monthOffset--
+        }
+        NavButton {
+            text: "•"
+            visible: root.monthOffset !== 0
+            onClicked: root.monthOffset = 0
+        }
+        NavButton {
+            text: "›"
+            onClicked: root.monthOffset++
+        }
     }
 
     GridLayout {
+        Layout.fillWidth: true
         columns: 2
+        columnSpacing: Config.popup.spacing
+        rowSpacing: 0
 
         DayOfWeekRow {
             locale: grid.locale
-
             Layout.column: 1
             Layout.fillWidth: true
 
             delegate: Text {
+                required property string shortName
                 text: shortName
-                font: Config.cc.font
+                font: Config.cc.fontLabel
                 color: Config.theme.color.textMuted
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
-
-                required property string shortName
             }
         }
 
@@ -52,45 +98,69 @@ ColumnLayout {
             month: grid.month
             year: grid.year
             locale: grid.locale
-
             Layout.fillHeight: true
 
             delegate: Text {
+                required property int weekNumber
                 text: weekNumber
-                font: Config.cc.font
+                font: Config.cc.fontSmall
                 color: Config.theme.color.textMuted
+                opacity: 0.6
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
-
-                required property int weekNumber
             }
         }
 
         MonthGrid {
             id: grid
-            month: clock.date.getMonth()
-            year: clock.date.getFullYear()
-
+            month: root.shown.getMonth()
+            year: root.shown.getFullYear()
             Layout.fillWidth: true
-            Layout.fillHeight: false
+            spacing: 2
+
             delegate: Rectangle {
-                id: monthBg
+                id: day
                 required property var model
-                implicitWidth: monthText.implicitWidth + 2 * Config.cc.padding
-                implicitHeight: monthText.implicitHeight + 2
-                color: (model.date.getMonth() == clock.date.getMonth() && model.date.getDate() == clock.date.getDate()) ? Config.theme.color.active : "transparent"
-                radius: Config.cc.radius
+                readonly property bool today: model.today
+                readonly property bool inMonth: model.month === grid.month
+
+                implicitWidth: 34
+                implicitHeight: 30
+                radius: Config.theme.radius
+                color: today ? Config.theme.color.active : "transparent"
+
                 Text {
-                    id: monthText
-                    anchors.fill: parent
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    opacity: monthBg.model.month === clock.date.getMonth() ? 1 : 0.5
-                    text: monthBg.model.day
-                    font: Config.cc.font
-                    color: Config.theme.color.text
+                    anchors.centerIn: parent
+                    text: day.model.day
+                    font: day.today ? Config.cc.fontHeading : Config.cc.font
+                    color: day.inMonth ? Config.theme.color.text : Config.theme.color.textMuted
+                    opacity: day.inMonth ? 1 : 0.5
                 }
             }
+        }
+    }
+
+    component NavButton: Rectangle {
+        id: nav
+        property string text
+        signal clicked
+        implicitWidth: 28
+        implicitHeight: 24
+        radius: Config.theme.radius
+        color: navArea.containsMouse ? Config.theme.color.hover : Config.theme.color.inactive
+
+        Text {
+            anchors.centerIn: parent
+            text: nav.text
+            color: Config.theme.color.text
+            font: Config.cc.fontHeading
+        }
+        MouseArea {
+            id: navArea
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: nav.clicked()
         }
     }
 }

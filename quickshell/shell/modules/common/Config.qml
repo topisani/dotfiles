@@ -18,18 +18,22 @@ Singleton {
             readonly property color foreground: "#FFFFFF"
             readonly property color background: "#000000"
             readonly property color background2: "#090a0f"
+            readonly property color surface: "#0d1016" // popups, menus and cards
+            readonly property color surfaceRaised: "#141922" // rows and inputs on a surface
+            readonly property color border: Config.theme.color.inactive
             readonly property color ok: "#1A7F39"
             readonly property color error: "#F24130"
             readonly property color errorMuted: "#3A1E1B" // "#9E453C"
             readonly property color warning: "#E5BF00"
             readonly property color shadow: "#D0000000"
+            readonly property color shadowSoft: "#40000000"
+            readonly property color scrim: "#80000000" // behind modal dialogs
         }
         readonly property var font: QtObject {
-            readonly property string family: "Monospace"
-            // Size in pixels of all fonts. The actual size of fonts in
-            // individual components will be proportial to this value.
-            readonly property real size: 10
-            readonly property int weight: 600
+            readonly property string family: "sans-serif"
+            // Bar text and tooltips
+            readonly property string mono: "Monospace"
+            readonly property real pointSize: 10
         }
         readonly property var widget: QtObject {
             // Size in pixels of all widgets. The actual size of
@@ -37,17 +41,23 @@ Singleton {
             readonly property real size: 18
         }
 
+        readonly property real radius: 6 // buttons, inputs, rows
+        readonly property real radiusLarge: 10 // cards, popups, dialogs
+        readonly property real padding: 10
+        readonly property real spacing: 10
+        readonly property real borderWidth: 1
         readonly property real animationDuration: 100
     }
 
     readonly property var bar: QtObject {
         readonly property int size: 20
         readonly property int spacing: 10
-        readonly property real iconSize: 18
+        readonly property real iconSize: 16
+        // Horizontal padding of bar buttons with text
+        readonly property real padding: 4
+        readonly property real radius: 3
         readonly property var font: QtObject {
-            readonly property string family: "Monospace"
-            // Size in pixels of all fonts. The actual size of fonts in
-            // individual components will be proportial to this value.
+            readonly property string family: root.theme.font.mono
             readonly property real pointSize: 10
             readonly property int weight: 500
         }
@@ -55,35 +65,66 @@ Singleton {
         readonly property var systrayItems: []
     }
 
+    // Popups anchored to the bar
     readonly property var popup: QtObject {
-        readonly property color backdropColor: "transparent"
+        readonly property real padding: 14
+        // Between rows of popup content
+        readonly property real spacing: 6
+        readonly property real minWidth: 380
+        readonly property real radius: root.theme.radiusLarge
     }
 
     readonly property var cc: QtObject {
         readonly property color backgroundColor: root.theme.color.background2
-        readonly property color menuBackground: "#0d1016" // "#0b1112"
+        readonly property color menuBackground: root.theme.color.surface
         readonly property color overlayColor: "#20000000"
         readonly property color buttonColor: root.theme.color.inactive
-        readonly property color borderColor: root.theme.color.inactive
+        readonly property color borderColor: root.theme.color.border
         readonly property color borderColorUrgent: root.theme.color.error
         readonly property real iconSize: 24
-        readonly property real padding: 10
-        readonly property real spacing: 10
+        readonly property real padding: root.theme.padding
+        readonly property real spacing: root.theme.spacing
         readonly property real width: 600
-        readonly property real radius: 4
-        readonly property real borderWidth: 1
+        readonly property real radius: root.theme.radius
+        readonly property real borderWidth: root.theme.borderWidth
+        // Compact buttons, used in popups and dialogs
+        readonly property real compactIconSize: 18
+        readonly property real compactPadding: 8
+        // Grid tiles (including slider rows), and rows in menus and popups
+        readonly property real tileHeight: 40
+        readonly property real rowHeight: 34
         readonly property var font: QtObject {
-            readonly property string family: "Monospace"
+            readonly property string family: root.theme.font.family
             readonly property real pointSize: 11
         }
         readonly property var fontSmall: QtObject {
-            readonly property string family: "Monospace"
+            readonly property string family: root.theme.font.family
             readonly property real pointSize: 10
+        }
+        readonly property var fontHeading: QtObject {
+            readonly property string family: root.theme.font.family
+            readonly property real pointSize: 11
+            readonly property bool bold: true
+        }
+        // Popup and dialog titles
+        readonly property var fontTitle: QtObject {
+            readonly property string family: root.theme.font.family
+            readonly property real pointSize: 13
+            readonly property bool bold: true
+        }
+        // Small uppercase section labels
+        readonly property var fontLabel: QtObject {
+            readonly property string family: root.theme.font.family
+            readonly property real pointSize: 8
+            readonly property bool bold: true
+            readonly property real letterSpacing: 1
+            readonly property int capitalization: Font.AllUppercase
         }
     }
 
     readonly property var notifications: QtObject {
         readonly property real popupExpireSeconds: 20
+        readonly property real popupWidth: 400
     }
 
     readonly property var menu: QtObject {
@@ -93,24 +134,21 @@ Singleton {
         readonly property color separatorColor: "#15161e"
         readonly property int spacing: 0
         readonly property int colSpacing: 10
-        readonly property int padding: 4
+        readonly property int padding: 6
         readonly property var font: QtObject {
-            readonly property string family: "Monospace"
-            // Size in pixels of all fonts. The actual size of fonts in
-            // individual components will be proportial to this value.
+            readonly property string family: root.theme.font.family
             readonly property real pointSize: 10
         }
     }
 
     readonly property var osd: QtObject {
-        readonly property color backgroundColor: root.theme.color.background2
-        readonly property color progressTrackColor: "#005973"
+        readonly property color backgroundColor: root.theme.color.surface
+        readonly property color progressTrackColor: root.theme.color.inactive
         readonly property color progressBarColor: root.theme.color.active
-        readonly property color textColor: "#FFFFFF"
+        readonly property color textColor: root.theme.color.text
+        readonly property real width: 360
         readonly property var font: QtObject {
-            readonly property string family: "Monospace"
-            // Size in pixels of all fonts. The actual size of fonts in
-            // individual components will be proportial to this value.
+            readonly property string family: root.theme.font.family
             readonly property real pointSize: 11
             readonly property int weight: 600
         }
@@ -149,7 +187,6 @@ Singleton {
             readonly property bool enabled: false
             readonly property string format: "yyyy-MM-dd"
         }
-        readonly property var font: root.theme.font
     }
 
     readonly property var workspaces: QtObject {
@@ -166,6 +203,15 @@ Singleton {
         readonly property bool enabled: true
     }
 
+    readonly property var lock: QtObject {
+        readonly property string wallpaper: Quickshell.env("HOME") + "/.config/wallpapers/whale.png"
+        // Seconds after an idle lock during which any input unlocks without a password.
+        readonly property int graceSeconds: 60
+        readonly property string timeFormat: "hh:mm"
+        readonly property string dateFormat: "dddd d MMMM"
+        readonly property string fontFamily: "Cantarell"
+    }
+
     FileView {
         id: stateFile
         path: Quickshell.statePath("state.json")
@@ -180,7 +226,8 @@ Singleton {
             property var systrayBarOrder: [""]
         }
 
-        onAdapterUpdated: writeAdapter()
+        // Coalesce writes: a write while another is in flight would reload the older file contents
+        onAdapterUpdated: Qt.callLater(writeAdapter)
         onFileChanged: reload()
     }
 

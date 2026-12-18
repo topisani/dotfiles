@@ -56,39 +56,7 @@ input {
     focus-follows-mouse max-scroll-amount="0%"
 }
 
-output "eDP-1" {
-    scale 1.5
-
-    // normal, 90, 180, 270, flipped, flipped-90, flipped-180 and flipped-270.
-    transform "normal"
-    // position x=0 y=0
-}
-
-output "Dell Inc. DELL S2721QS CH3CM43" {
-    scale 1.25
-    position x=0 y=0
-    layout {
-        struts {
-            left 8
-            right 8
-            top 0
-            bottom 0
-        }
-    }
-}
-
-output "PNP(AOC) AG346UCD 2OQQ9JA000874" {
-    mode "3440x1440@175.001"
-    variable-refresh-rate
-    layout {
-        struts {
-            left 16
-            right 16
-            top 0
-            bottom 0
-        }
-    }
-}
+include optional=true "outputs.kdl"
 
 // Settings that influence how windows are positioned and sized.
 // Find more information on the wiki:
@@ -339,6 +307,12 @@ window-rule {
     open-floating true
 }
 
+// Quickshell settings windows (display settings).
+window-rule {
+    match app-id=r#"^org\.quickshell$"# title="^Displays$"
+    open-floating true
+}
+
 // Example: block out two password managers from screen capture.
 // (This example rule is commented out with a "/-" in front.)
 /-window-rule {
@@ -460,12 +434,12 @@ binds {
     // Mod+T hotkey-overlay-title="Open a Terminal: alacritty" { spawn "alacritty"; }
     // Mod+D hotkey-overlay-title="Run an Application: fuzzel" { spawn "fuzzel"; }
     // Allow when locked means this is how to recover from a crashed lockscreen
-    Super+Alt+L hotkey-overlay-title="Lock the Screen: swaylock" allow-when-locked=true { spawn "lockscreen"; }
+    Super+Alt+L hotkey-overlay-title="Lock the Screen" allow-when-locked=true { spawn "lockscreen"; }
 
     Mod+Shift+Return { spawn "ghostty" "--command=distrobox enter arch"; }
     Mod+Return { spawn-sh "ghostty --working-directory=$HOME"; }
-    Mod+Space { spawn-sh  "(which anyrun &2>&1 > /dev/null && (pkill anyrun || anyrun)) || wofi"; }
-    Mod+e { spawn-sh  "(which anyrun &2>&1 > /dev/null && anyrun --plugins niri-focus --show-results-immediately true)"; }
+    Mod+Space hotkey-overlay-title="Launcher" { spawn "~/.dotfiles/quickshell/run.sh" "ipc" "call" "launcher" "toggle"; }
+    Mod+e hotkey-overlay-title="Switch Window" { spawn "~/.dotfiles/quickshell/run.sh" "ipc" "call" "launcher" "toggleMode" "windows"; }
     Mod+P { spawn "~/.dotfiles/quickshell/run.sh" "ipc" "call" "shell" "toggleBar"; }
     Mod+Semicolon { spawn "~/.dotfiles/quickshell/run.sh" "ipc" "call" "shell" "toggleCC"; }
     // Mod+P { spawn "killall" "-SIGUSR1" "waybar"; }
@@ -475,8 +449,8 @@ binds {
     XF86AudioLowerVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-" "-l" "1.0"; }
     XF86AudioMute        allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"; }
     XF86AudioMicMute     allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle"; }
-    XF86MonBrightnessUp   allow-when-locked=true { spawn "brightness" "-n" "+5"; }
-    XF86MonBrightnessDown allow-when-locked=true { spawn "brightness" "-n" "-5"; }
+    XF86MonBrightnessUp   allow-when-locked=true { spawn "~/.dotfiles/quickshell/run.sh" "ipc" "call" "brightness" "adjust" "5"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn "~/.dotfiles/quickshell/run.sh" "ipc" "call" "brightness" "adjust" "-5"; }
     XF86AudioPlay { spawn "playerctl" "play"; }
     XF86AudioPause { spawn "playerctl" "pause"; }
 

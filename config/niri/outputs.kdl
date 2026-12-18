@@ -1,0 +1,36 @@
+// Output configuration. Managed by the quickshell monitor settings
+// (control center → Displays); unknown settings inside output blocks are preserved.
+
+output "eDP-1" {
+    scale 1.5
+
+    // normal, 90, 180, 270, flipped, flipped-90, flipped-180 and flipped-270.
+    transform "normal"
+    // position x=0 y=0
+}
+
+output "Dell Inc. DELL S2721QS CH3CM43" {
+    scale 1.25
+    position x=0 y=0
+    layout {
+        struts {
+            left 8
+            right 8
+            top 0
+            bottom 0
+        }
+    }
+}
+
+output "PNP(AOC) AG346UCD 2OQQ9JA000874" {
+    mode "3440x1440@175.001"
+    variable-refresh-rate
+    layout {
+        struts {
+            left 16
+            right 16
+            top 0
+            bottom 0
+        }
+    }
+}

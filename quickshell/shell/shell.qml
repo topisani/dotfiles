@@ -9,6 +9,12 @@ import qs.modules.osd
 import qs.modules.controlcenter
 import qs.modules.common
 import qs.modules.notifications
+import qs.modules.lock
+import qs.modules.polkit
+import qs.modules.bluetooth
+import qs.modules.network
+import qs.modules.displays
+import qs.modules.launcher
 import qs.services
 
 ShellRoot {
@@ -17,6 +23,13 @@ ShellRoot {
     signal popupClosed()
     property bool barHidden: false
     property alias ccOpen: cc.shouldShow
+    // Starts the drives service (automounting) at startup rather than on first use
+    readonly property bool automount: Drives.automount
+    // Restores persisted inhibitors at startup.
+    readonly property bool stayAwake: StayAwake.idle || StayAwake.sleep
+    readonly property bool nightLight: NightLight.enabled
+    // Detects displays early, so brightness sliders are ready on the first open
+    readonly property int brightnessDisplays: Brightness.displays.length
 
     BarPopupWindow {
         id: barPopup
@@ -43,12 +56,13 @@ ShellRoot {
                 color: Config.theme.color.background
                 hidden: root.barHidden
                 screen: modelData
-                ccOpen: root.ccOpen
+                ccOpen: root.ccOpen && cc.screen === modelData
                 onShowPopup: (anchor, widget, properties) => {
                     root.showPopup(anchor, widget, properties);
                 }
 
                 onSetCcOpen: (open) => {
+                    if (open) cc.screen = modelData;
                     root.ccOpen = open
                 }
 
@@ -71,6 +85,20 @@ ShellRoot {
 
     Osd {}
 
+    Lock {}
+
+    PolkitDialog {}
+
+    BluetoothAgent {}
+
+    SecretAgent {}
+
+    DisplaySettings {}
+
+    Mirrors {}
+
+    Launcher {}
+
     NotificationPopup {
         id: notificationPopup
     }
@@ -83,7 +111,15 @@ ShellRoot {
         }
 
         function toggleCC() {
+            if (!root.ccOpen) cc.screen = Niri.focusedScreen;
             root.ccOpen = !root.ccOpen
+        }
+
+        // Opens the control center with a tile's menu: "network", "bluetooth", "drives" or "tray:<id>"
+        function openCCMenu(panel: string) {
+            cc.screen = Niri.focusedScreen;
+            root.ccOpen = true;
+            cc.panel = panel;
         }
     }
 }

@@ -7,6 +7,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Widgets
 import Quickshell.Wayland
+import Quickshell.Services.SystemTray
 import qs.modules.common
 import qs.modules.common.utils
 import qs.modules.controlcenter
@@ -22,14 +23,28 @@ Item {
         shouldShow = false;
     }
 
-    function openPopup(comp, props) {
-        root.open();
-        // _openPopup(comp, props);
+    property bool shouldShow: false
+    onShouldShowChanged: if (!shouldShow) panel = ""
+    // Menu shown below the tiles: "network", "bluetooth", "drives", "tray:<item id>" or ""
+    property string panel: ""
+    function togglePanel(name: string) {
+        panel = panel === name ? "" : name;
     }
 
-    signal _openPopup(comp: var, props: var)
-
-    property bool shouldShow: false
+    // Tray items in bar order (see SystemTrayWidget), including those hidden from the bar
+    readonly property var trayItems: {
+        const order = Config.state.systrayBarOrder;
+        const othersIdx = order.indexOf("");
+        const rank = id => {
+            const i = order.indexOf(id);
+            return i >= 0 ? i : othersIdx >= 0 ? othersIdx + 0.5 : order.length;
+        };
+        const items = SystemTray.items.values.filter(it => it.status !== Status.Passive);
+        return items.map((it, i) => ({ it, i })).sort((a, b) => rank(a.it.id) - rank(b.it.id) || a.i - b.i).map(e => e.it);
+    }
+    readonly property var openTrayItem: panel.startsWith("tray:") ? trayItems.find(it => `tray:${it.id}` === panel) ?? null : null
+    // Screen to open on; set by whoever opens it. Falls back to the niri-focused screen.
+    property var screen: null
     property real panelOpacity: root.shouldShow ? 1.0 : 0
 
     Behavior on panelOpacity {
@@ -38,12 +53,15 @@ Item {
         }
     }
 
+    // Created once and kept: building it on every open is noticeably slow
     LazyLoader {
         id: loader
-        active: root.shouldShow || root.panelOpacity > 0
+        loading: true
 
         PanelWindow {
             id: overlayPanel
+            visible: root.shouldShow || root.panelOpacity > 0
+            screen: root.screen ?? Services.Niri.focusedScreen
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.focusable: true
 
@@ -68,8 +86,6 @@ Item {
                 color: Config.cc.backgroundColor
                 layer.enabled: true
                 opacity: root.panelOpacity
-                // border.color: Config.cc.borderColor
-                // border.width: Config.cc.borderWidth
 
                 layer.effect: MultiEffect {
                     shadowEnabled: true
@@ -81,119 +97,320 @@ Item {
                     shadowColor: Config.theme.color.shadow
                 }
 
+                // Clicks on empty space close the open tile's menu
+                MouseArea {
+                    anchors.fill: parent
+                    enabled: root.panel !== ""
+                    onClicked: root.panel = ""
+                }
+
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.margins: Config.cc.padding * 2
-                    spacing: Config.cc.spacing
-                    
-                    AudioMixer {
-                        id: audioMixer
-                    }
+                    anchors.margins: 2 * Config.cc.padding
+                    // Clear the bar, which stays on top while the control center is open
+                    anchors.topMargin: Config.bar.size + 2 * Config.cc.padding
+                    spacing: 2 * Config.cc.spacing
 
-                    SystrayIconGrid {
-                        id: systrayIconGrid
+                    // Clock
+                    RowLayout {
                         Layout.fillWidth: true
+                        spacing: Config.cc.padding
 
-                        onShowPopup: (anchor, comp, props) => {
-                            root._openPopup(comp, props);
+                        SystemClock {
+                            id: clock
+                            precision: SystemClock.Minutes
                         }
-                    }
 
-                    CCCard {
-                        visible: popupLoader.active || animatedHeight > 0
-                        border.color: Config.theme.color.active
-                        border.width: Config.cc.borderWidth
-                        color: Config.theme.color.inactive
-                        
-                        implicitHeight: animatedHeight + 2 * margin
-
-                        property real animatedHeight: popupLoader.active ? popupLoader.implicitHeight : 0
-                        clip: true
-
-                        Behavior on animatedHeight {
-                            NumberAnimation {
-                                duration: Config.theme.animationDuration
+                        Text {
+                            text: Qt.formatDateTime(clock.date, "hh:mm")
+                            color: Config.theme.color.text
+                            font.family: Config.theme.font.family
+                            font.pointSize: 26
+                            font.features: { "tnum": 1 }
+                            font.bold: true
+                        }
+                        ColumnLayout {
+                            Layout.alignment: Qt.AlignBottom
+                            Layout.bottomMargin: 4
+                            spacing: 0
+                            Text {
+                                text: Qt.formatDateTime(clock.date, "dddd")
+                                color: Config.theme.color.active
+                                font: Config.cc.fontHeading
+                            }
+                            Text {
+                                text: Qt.formatDateTime(clock.date, "d MMMM yyyy")
+                                color: Config.theme.color.textMuted
+                                font: Config.cc.fontSmall
                             }
                         }
-                        
-                        Loader {
-                            id: popupLoader
-                            active: false
+                    }
 
-                            Connections {
-                                target: root
+                    // Controls: tiles, the open tile's menu and sliders
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: Config.cc.spacing
 
-                                function on_OpenPopup(comp, props) {
-                                    systrayIconGrid.openId = "";
-                                    audioMixer.expanded = false
-                                    if (comp == null) {
-                                        popupLoader.active = false
-                                        return
+                        // Quick actions and tray items, three per row; tiles with a menu open it in
+                        // the card below.
+                        GridLayout {
+                            id: tiles
+                            readonly property bool menuOpen: root.panel !== ""
+
+                            // Cells of the visible tiles in order, and the row of the tile whose menu is
+                            // open. Wide tiles (sliders) take whole rows after the others: tray tiles
+                            // created later don't keep their place in `children`.
+                            readonly property var cells: {
+                                const list = [];
+                                let row = 0, column = 0, openRow = -1;
+                                const tiles = Array.from(children).filter(c => c !== menuCard && c.expanded !== undefined && c.visible);
+                                const wide = c => (c.span ?? 1) >= columns;
+                                for (const c of [...tiles.filter(c => !wide(c)), ...tiles.filter(wide)]) {
+                                    const span = Math.min(c.span ?? 1, columns);
+                                    if (column + span > columns) {
+                                        row++;
+                                        column = 0;
                                     }
-                                    popupLoader.sourceComponent = comp;
-                                    popupLoader.active = true;
-                                    if (props) {
-                                        for (var key in props) {
-                                            popupLoader.item[key] = props[key];
+                                    list.push({ item: c, row, column });
+                                    if (c.expanded)
+                                        openRow = row;
+                                    column += span;
+                                }
+                                return { list, openRow };
+                            }
+                            // Rows from the menu's on move down one
+                            function cellOf(item: Item): var {
+                                const cell = cells.list.find(c => c.item === item);
+                                if (!cell)
+                                    return null;
+                                return { row: cell.row + (menuCard.visible && cell.row >= menuCard.row ? 1 : 0), column: cell.column };
+                            }
+                            Layout.fillWidth: true
+                            columns: 3
+                            uniformCellWidths: true
+                            rowSpacing: Config.cc.spacing
+                            columnSpacing: Config.cc.spacing
+
+                            // Menu of the open tile: a full-width row right below the tile's row
+                            CCCard {
+                                id: menuCard
+                                // Kept while closing, so the card collapses in place
+                                property int row: 0
+                                readonly property int openRow: tiles.cells.openRow
+                                onOpenRowChanged: if (openRow >= 0) row = openRow + 1
+                                Layout.row: row
+                                Layout.column: 0
+                                Layout.columnSpan: tiles.columns
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 0
+                                visible: animatedHeight > 0
+                                implicitHeight: animatedHeight + 2 * margin
+                                clip: true
+
+                                property real animatedHeight: panelLoader.active ? panelLoader.implicitHeight : 0
+                                Behavior on animatedHeight {
+                                    NumberAnimation {
+                                        duration: Config.theme.animationDuration
+                                    }
+                                }
+
+                                Item {
+                                    implicitHeight: panelLoader.implicitHeight
+
+                                    Loader {
+                                        id: panelLoader
+                                        width: parent.width
+                                        active: root.panel !== "" && (root.openTrayItem !== null || !root.panel.startsWith("tray:"))
+                                        sourceComponent: {
+                                            switch (root.panel) {
+                                            case "network":
+                                                return networkPanel;
+                                            case "bluetooth":
+                                                return bluetoothPanel;
+                                            case "drives":
+                                                return drivesPanel;
+                                            case "inhibit":
+                                                return inhibitPanel;
+                                            case "audio":
+                                                return audioPanel;
+                                            case "brightness":
+                                                return brightnessPanel;
+                                            }
+                                            return trayMenu;
+                                        }
+
+                                        Component {
+                                            id: networkPanel
+                                            NetworkPanel {}
+                                        }
+                                        Component {
+                                            id: bluetoothPanel
+                                            BluetoothPanel {}
+                                        }
+                                        Component {
+                                            id: drivesPanel
+                                            DrivesPanel {}
+                                        }
+                                        Component {
+                                            id: inhibitPanel
+                                            InhibitPanel {}
+                                        }
+                                        Component {
+                                            id: audioPanel
+                                            AudioPanel {}
+                                        }
+                                        Component {
+                                            id: brightnessPanel
+                                            BrightnessPanel {}
+                                        }
+                                        Component {
+                                            id: trayMenu
+                                            ColumnLayout {
+                                                spacing: Config.cc.spacing
+                                                PopupHeader {
+                                                    icon: root.openTrayItem?.icon ?? ""
+                                                    title: root.openTrayItem?.tooltipTitle || root.openTrayItem?.title || root.openTrayItem?.id || ""
+                                                    subtitle: root.openTrayItem?.tooltipDescription ?? ""
+                                                }
+                                                SystrayMenu {
+                                                    Layout.fillWidth: true
+                                                    menu: root.openTrayItem?.menu ?? null
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
+
+                            QuickAction {
+                                readonly property var net: Services.Network
+                                icon: net.wifi ? net.wifiIcon : net.icon
+                                text: net.wifi ? "Wi-Fi" : "Network"
+                                detail: net.wifi && !net.wifiEnabled ? "Off" : net.activeWifi?.name ?? (net.wiredConnected ? "Wired" : "Not connected")
+                                checked: net.wifi ? net.wifiEnabled : net.connected
+                                hasMenu: true
+                                expanded: root.panel === "network"
+                                onClicked: root.togglePanel("network")
+                            }
+                            QuickAction {
+                                visible: Services.Bluetooth.available
+                                icon: Services.Bluetooth.icon
+                                text: "Bluetooth"
+                                detail: !Services.Bluetooth.enabled ? "Off" : Services.Bluetooth.connectedDevices.length > 0 ? Services.Bluetooth.label : "On"
+                                checked: Services.Bluetooth.enabled
+                                hasMenu: true
+                                expanded: root.panel === "bluetooth"
+                                onClicked: root.togglePanel("bluetooth")
+                            }
+                            QuickAction {
+                                readonly property var volumes: Services.Drives.volumes
+                                readonly property int mounted: volumes.filter(v => v.mountPoints.length > 0).length
+                                icon: "drive-removable-media-symbolic"
+                                text: "Drives"
+                                detail: mounted > 0 ? `${mounted} mounted` : volumes.length > 0 ? `${volumes.length} available` : Services.Drives.automount ? "Automount" : "Automount off"
+                                checked: Services.Drives.automount
+                                hasMenu: true
+                                expanded: root.panel === "drives"
+                                onClicked: root.togglePanel("drives")
+                            }
+                            QuickAction {
+                                icon: "monitor-symbolic"
+                                text: "Displays"
+                                onClicked: {
+                                    Services.Displays.settingsOpen = true;
+                                    root.close();
+                                }
+                            }
+                            QuickAction {
+                                icon: Services.Notifications.doNotDisturb ? "notifications-disabled-symbolic" : "notifications-symbolic"
+                                text: "Do not disturb"
+                                checked: Services.Notifications.doNotDisturb
+                                onClicked: Services.Notifications.doNotDisturb = !Services.Notifications.doNotDisturb
+                            }
+                            QuickAction {
+                                readonly property var stayAwake: Services.StayAwake
+                                icon: stayAwake.idle || stayAwake.sleep ? "view-visible-symbolic" : "view-visible-off-symbolic"
+                                text: "Stay awake"
+                                detail: stayAwake.idle ? "Screen on" : stayAwake.sleep ? "No suspend" : "Off"
+                                checked: stayAwake.idle || stayAwake.sleep
+                                hasMenu: true
+                                expanded: root.panel === "inhibit"
+                                onClicked: root.togglePanel("inhibit")
+                            }
+
+                            Repeater {
+                                model: root.trayItems
+
+                                QuickAction {
+                                    required property SystemTrayItem modelData
+                                    readonly property string panelId: `tray:${modelData.id}`
+                                    icon: modelData.icon
+                                    text: modelData.tooltipTitle || modelData.title || modelData.id
+                                    hasMenu: modelData.hasMenu
+                                    expanded: root.panel === panelId
+                                    onClicked: modelData.hasMenu ? root.togglePanel(panelId) : modelData.activate()
+                                    onDoubleClicked: {
+                                        modelData.activate();
+                                        if (modelData.hasMenu)
+                                            root.panel = panelId;
+                                    }
+                                    onMiddleClicked: modelData.secondaryActivate()
+                                    onScrolled: delta => modelData.scroll(delta, false)
+                                }
+                            }
+
+                            WideTile {
+                                expanded: root.panel === "audio"
+                                AudioMixer {
+                                    Layout.fillWidth: true
+                                    externalMenu: true
+                                    menuOpen: root.panel === "audio"
+                                    onMenuRequested: root.togglePanel("audio")
+                                }
+                            }
+                            WideTile {
+                                expanded: root.panel === "brightness"
+                                BrightnessRow {
+                                    Layout.fillWidth: true
+                                    menuOpen: root.panel === "brightness"
+                                    onMenuRequested: root.togglePanel("brightness")
+                                }
+                            }
                         }
+
                     }
-                    
-                    
-                    RowLayout {
-                        Text {
-                            Layout.topMargin: 10
-                            text: "Notifications"
-                            font: Config.cc.font
-                            color: Config.theme.color.text
-                        }
 
-                        Item { Layout.fillWidth: true }
-
-                        Text {
-                            visible: Services.Notifications.notifications.count > 0
-                            Layout.topMargin: 10
-                            text: "Clear All"
-                            font: Config.cc.fontSmall
-                            color: mouseArea.containsMouse ? Config.theme.color.active : Config.theme.color.text
-                            opacity: mouseArea.containsMouse ? 1.0 : 0.6
-
-                            Behavior on color {
-                                ColorAnimation { duration: Config.theme.animationDuration }
-                            }
-                            Behavior on opacity {
-                                NumberAnimation { duration: Config.theme.animationDuration }
-                            }
-
-                            MouseArea {
-                                id: mouseArea
-                                anchors.fill: parent
-                                hoverEnabled: true
-                                cursorShape: Qt.PointingHandCursor
-                                onClicked: Services.Notifications.dismissAll()
-                            }
-                        }
-                    }
-                    
-                    NotificationCenter {
+                    ColumnLayout {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
+                        spacing: Config.cc.spacing
+
+                        SectionHeader {
+                            readonly property int count: Services.Notifications.notifications.count
+                            text: "Notifications"
+                            detail: count > 0 ? String(count) : ""
+                            actionText: count > 0 ? "Clear all" : ""
+                            onAction: Services.Notifications.dismissAll()
+                        }
+
+                        NotificationCenter {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            visible: Services.Notifications.notifications.count > 0
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            visible: Services.Notifications.notifications.count === 0
+
+                            EmptyState {
+                                anchors.centerIn: parent
+                                icon: "notifications-disabled-symbolic"
+                                text: "No notifications"
+                            }
+                        }
                     }
-
-                    // Item {
-                    //     id: filler
-                    //     Layout.fillWidth: true
-                    //     Layout.fillHeight: true
-                    // }
-
-                    // CCCard {
-                    //     Layout.fillWidth: false
-                    //     Layout.alignment: Qt.AlignRight
-                    //     CalendarWidget {}
-                    // }
                 }
             }
 

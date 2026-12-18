@@ -78,7 +78,7 @@ func rootCmd() *cobra.Command {
 		tuiCmd(), listCmd(), jsonCmd(), statusCmd(), showCmd(), evoCmd(), tipCmd(), uiCmd(),
 		startCmd(), finishCmd(), doneCmd(), blockCmd(), verifyCmd(),
 		newCmd(), setCmd(), needsCmd(), deferCmd(), decideCmd(), reopenCmd(), stripCmd(),
-		nextCmd(), briefCmd(), checkCmd(), reapCmd(), laneCmd(), landCmd(), installCmd(), hookCmd(),
+		nextCmd(), briefCmd(), checkCmd(), reapCmd(), laneCmd(), landCmd(), installCmd(),
 	} {
 		root.AddCommand(c)
 	}

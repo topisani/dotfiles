@@ -9,7 +9,7 @@ import qs.modules.common
 
 RowLayout {
     id: root
-    spacing: 5
+    spacing: Config.bar.spacing / 2
     property real size: Config.bar.size;
 
     signal showPopup(Item anchor, var popupContent, var properties)
@@ -66,7 +66,19 @@ RowLayout {
             required property var modelData
             property var item: modelData
 
-            // visible: item.status != Status.Passive && !Config.state.isSystrayItemHiddenInBar(item.id)
+            // Hover background, matching BarButton
+            Rectangle {
+                anchors.fill: parent
+                anchors.topMargin: 1
+                anchors.bottomMargin: 1
+                radius: Config.bar.radius
+                color: trayItem.containsMouse ? Config.theme.color.inactive : "transparent"
+                Behavior on color {
+                    ColorAnimation {
+                        duration: Config.theme.animationDuration
+                    }
+                }
+            }
 
             // Tray icon
             SystemIcon {
@@ -108,18 +120,6 @@ RowLayout {
                 }
             }
 
-            // Visual feedback on hover
-            Rectangle {
-                anchors.fill: parent
-                color: "#313244"
-                radius: 4
-                opacity: parent.containsMouse ? 0.3 : 0
-                Behavior on opacity {
-                    NumberAnimation {
-                        duration: 150
-                    }
-                }
-            }
         }
     }
 }

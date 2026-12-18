@@ -165,7 +165,9 @@ Item {
                 top: parent.top
             }
 
-            Workspaces {}
+            Workspaces {
+                output: root.screen?.name ?? ""
+            }
         }
 
         RowLayout {
@@ -177,7 +179,9 @@ Item {
                 horizontalCenter: parent.horizontalCenter
                 verticalCenter: parent.verticalCenter
             }
-            FocusedWindow {}
+            FocusedWindow {
+                screen: root.screen
+            }
         }
 
         RowLayout {
@@ -199,7 +203,7 @@ Item {
                 onClicked: { root.popupOpen = true; root.showPopup(screenCast, screenCastPopup, {}); }
                 Connections {
                     target: Services.ScreenCast
-                    enabled: root.screen === Quickshell.screens[0]
+                    enabled: root.screen === Services.Niri.focusedScreen
                     function onDynamicCastStarted() {
                         root.popupOpen = true;
                         root.showPopup(screenCast, screenCastPopup, {});
@@ -217,12 +221,46 @@ Item {
                 onClicked: { root.popupOpen = true; root.showPopup(webcam, webcamPopup, {}); }
                 Connections {
                     target: Services.Webcam
-                    enabled: root.screen === Quickshell.screens[0]
+                    enabled: root.screen === Services.Niri.focusedScreen
                     function onUsageStarted() {
                         root.popupOpen = true;
                         root.showPopup(webcam, webcamPopup, {});
                     }
                 }
+            }
+
+            TimeTrackerWidget {
+                id: timeTracker
+                size: root.size
+                Component {
+                    id: timeTrackerPopup
+                    TimeTrackerPopup {}
+                }
+                onClicked: { root.popupOpen = true; root.showPopup(timeTracker, timeTrackerPopup, {}); }
+            }
+
+            NetworkWidget {
+                id: network
+                size: root.size
+                Component {
+                    id: networkPanel
+                    NetworkPanel {
+                        implicitWidth: Config.popup.minWidth
+                    }
+                }
+                onClicked: { root.popupOpen = true; root.showPopup(network, networkPanel, {}); }
+            }
+
+            BluetoothWidget {
+                id: bluetooth
+                size: root.size
+                Component {
+                    id: bluetoothPanel
+                    BluetoothPanel {
+                        implicitWidth: Config.popup.minWidth
+                    }
+                }
+                onClicked: { root.popupOpen = true; root.showPopup(bluetooth, bluetoothPanel, {}); }
             }
 
             PipewireWidget {
@@ -269,12 +307,8 @@ Item {
             
             BarButton {
                 id: overflowButton
-                implicitWidth: root.size
-                implicitHeight: root.size
-                SystemIcon {
-                    source: "overflow-menu-symbolic"
-                    size: root.size
-                }
+                size: root.size
+                icon: "overflow-menu-symbolic"
 
                 Component {
                     id: systrayFilterMenu
@@ -287,6 +321,7 @@ Item {
 
                 TapHandler {
                     acceptedButtons: Qt.RightButton
+                    margin: overflowButton.hitMargin
                     onTapped: { root.popupOpen = true; root.showPopup(overflowButton, systrayFilterMenu, {}); }
                 }
             }

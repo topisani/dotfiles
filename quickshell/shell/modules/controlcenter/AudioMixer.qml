@@ -1,135 +1,104 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import Quickshell
 import Quickshell.Services.Pipewire
-import Quickshell.Widgets
 import qs.modules.common
 import qs.modules.common.widgets
-import qs.modules.common.utils
 
 ColumnLayout {
     id: root
-    spacing: Config.cc.padding
+    spacing: Config.cc.spacing
 
     PwObjectTracker {
         objects: [Pipewire.defaultAudioSink]
     }
 
+    // Monitors exist only while the mixer is shown (control center or bar popup). Quickshell
+    // can't meter nodes with AUX channel positions (pro-audio profiles), so for those the
+    // meter follows the playback streams instead.
+    readonly property bool sinkMeterable: !(Pipewire.defaultAudioSink?.audio.channels ?? []).some(c => c >= PwAudioChannel.AuxRangeStart)
+    readonly property real peak: {
+        let max = 0;
+        for (let i = 0; i < meters.count; i++)
+            max = Math.max(max, meters.objectAt(i)?.peak ?? 0);
+        return max;
+    }
+
+    Instantiator {
+        id: meters
+        model: root.sinkMeterable ? [Pipewire.defaultAudioSink] : Pipewire.nodes.values.filter(n => n.isStream && !n.isSink && n.audio)
+        delegate: PwNodePeakMonitor {
+            required property PwNode modelData
+            node: modelData
+            enabled: root.shown
+        }
+    }
+
+    // Peak amplitude on a -60..0 dB scale
+    function meterLevel(amplitude: real): real {
+        return amplitude > 0 ? Math.max(0, 1 + Math.log10(amplitude) / 3) : 0;
+    }
+
+    // Meters run only while the mixer is on screen (the control center's window is kept)
+    readonly property bool shown: visible && (QsWindow.window?.visible ?? false)
     readonly property real volume: Pipewire.defaultAudioSink?.audio.volume || 0.0
     readonly property bool muted: Pipewire.defaultAudioSink?.audio.muted || false
-    property alias expanded: mixerContainer.visible
-    property bool alwaysShowOutputSelector:  false
+    property alias expanded: devices.visible
+    property bool alwaysShowOutputSelector: false
+    // The control center shows the output list in its tile menu: the chevron requests it
+    property bool externalMenu: false
+    property bool menuOpen: false
+    signal menuRequested
+
+    function sinkName(node): string {
+        return node?.nickname || node?.description || "No output";
+    }
 
     RowLayout {
-        spacing: Config.cc.padding
+        spacing: Config.cc.spacing
         CCButton {
+            compact: true
+            Layout.preferredWidth: Config.cc.tileHeight
+            Layout.preferredHeight: Config.cc.tileHeight
             icon: Config.audioIcon(root.volume, root.muted)
             state: !root.muted
             onClicked: {
-                Pipewire.defaultAudioSink.audio.muted = !root.muted;
+                if (Pipewire.defaultAudioSink)
+                    Pipewire.defaultAudioSink.audio.muted = !root.muted;
             }
         }
 
         CCSlider {
             Layout.fillWidth: true
             disabled: root.muted
+            level: root.meterLevel(root.peak)
 
-            text: Pipewire.defaultAudioSink.nickname || Pipewire.defaultAudioSink.description
+            text: root.sinkName(Pipewire.defaultAudioSink)
             rightText: root.muted ? "Muted" : `${Math.round(root.volume * 100)}%`
 
-            value: root.volume 
+            value: root.volume
             onValueChanged: {
-                Pipewire.defaultAudioSink.audio.volume = value;
+                if (Pipewire.defaultAudioSink)
+                    Pipewire.defaultAudioSink.audio.volume = value;
             }
         }
 
         CCButton {
+            compact: true
+            Layout.preferredWidth: Config.cc.tileHeight
+            Layout.preferredHeight: Config.cc.tileHeight
             visible: !root.alwaysShowOutputSelector
-            icon: mixerContainer.visible ? "arrow-down" : "arrow-right"
-            state: mixerContainer.visible
-            onClicked: {
-                mixerContainer.visible = !mixerContainer.visible
-            }            
+            readonly property bool open: root.externalMenu ? root.menuOpen : devices.visible
+            icon: open ? "arrow-up" : "arrow-down"
+            state: open
+            onClicked: root.externalMenu ? root.menuRequested() : devices.visible = !devices.visible
         }
     }
 
-    CCCard  {
-        id: mixerContainer
+    AudioOutputList {
+        id: devices
         visible: root.alwaysShowOutputSelector
         Layout.fillWidth: true
-        
-        ColumnLayout {
-            id: column
-            spacing: 4
-
-            Repeater {
-                model: Pipewire.nodes.values.filter(n => n.audio && !n.isStream && n.isSink && (n.audio.isAvailable ?? true)).sort((a, b) => a.description < b.description)
-
-                Item {
-                    id: item
-
-                    required property PwNode modelData
-                    property bool isSelected: modelData.id == (Pipewire.preferredDefaultAudioSink ?? Pipewire.defaultAudioSink)?.id
-                    // Preferred and actual default are not quite the same. This will only move the blue dot indicator if the device
-                    // is actually enabled. AFAICT there is no way to hide/disable the ones that are not enabled, such as audio over HDMI
-                    // on my laptop when no HDMI is plugged in.
-                    property bool isActive: modelData.id == (Pipewire.defaultAudioSink)?.id
-                    Layout.fillWidth: true
-
-                    Layout.preferredHeight: Config.cc.iconSize
-
-                    RowLayout {
-                        Item {
-                            implicitHeight: Config.cc.iconSize
-                            implicitWidth: Config.cc.iconSize
-
-                            Rectangle {
-                                anchors.centerIn: parent
-                                radius: Config.cc.iconSize
-                                width: Config.cc.iconSize / 4
-                                height: width
-                                color: item.isActive ? Config.theme.color.active : Config.theme.color.inactive
-                                Behavior on color {
-                                    ColorAnimation {
-                                        duration: Config.theme.animationDuration
-                                    }
-                                }
-                            }
-                        }
-                        Text {
-                            id: text
-                            verticalAlignment: Text.AlignVCenter
-                            text: item.modelData.nickname || item.modelData.description
-                            color: Config.theme.color.textMuted
-                            font: Config.menu.font
-                        }
-                    }
-
-                    MouseArea {
-                        id: ma
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        acceptedButtons: Qt.LeftButton
-                        onClicked: Pipewire.preferredDefaultAudioSink = parent.modelData
-                    }
-
-                    states: [
-                        State {
-                            when: item.isSelected
-                            PropertyChanges {
-                                text.color: Config.theme.color.text
-                            }
-                        },
-                        State {
-                            when: ma.containsMouse
-                            PropertyChanges {
-                                text.color: ColorUtils.mix(Config.theme.color.text, Config.theme.color.textMuted, 0.5)
-                            }
-                        }
-                    ]
-                }
-            }
-        }
     }
 }

@@ -7,19 +7,27 @@ import qs.services
 
 ColumnLayout {
     id: root
-    spacing: 6
+    spacing: Config.popup.spacing
 
     signal itemTriggered
 
-    Text {
-        color: Config.theme.color.text
-        font.bold: true
-        text: Webcam.inUse ? "Webcam in use: " + Webcam.users.join(", ") : "Webcam idle"
+    PopupHeader {
+        icon: "camera-web-symbolic"
+        title: "Webcam"
+        subtitle: Webcam.inUse ? "In use by " + Webcam.users.join(", ") : "Idle"
+        accent: Webcam.inUse ? Config.theme.color.errorMuted : Config.theme.color.inactive
+    }
+
+    SectionHeader {
+        Layout.topMargin: Config.popup.padding
+        text: "Camera"
     }
 
     Text {
+        visible: Webcam.cameras.length === 0
         color: Config.theme.color.textMuted
-        text: Webcam.cameras.length ? "Source camera" : "No camera found"
+        font: Config.cc.fontSmall
+        text: "No camera found"
     }
 
     Repeater {
@@ -27,6 +35,7 @@ ColumnLayout {
         delegate: CCButton {
             required property var modelData
             Layout.fillWidth: true
+            compact: true
             icon: "camera-web-symbolic"
             text: modelData.description || modelData.name
             state: Webcam.camera === modelData
@@ -34,38 +43,46 @@ ColumnLayout {
         }
     }
 
+    SectionHeader {
+        Layout.topMargin: Config.popup.padding
+        text: "Virtual camera"
+    }
+
     CCButton {
         Layout.fillWidth: true
-        icon: "camera-web-symbolic"
-        text: Webcam.virtualActive ? "Virtual camera: on" : "Virtual camera: off"
+        compact: true
+        icon: Webcam.virtualActive ? "media-playback-stop-symbolic" : "media-playback-start-symbolic"
+        text: Webcam.virtualActive ? "Running" : "Start"
         state: Webcam.virtualActive
         onClicked: Webcam.toggleVirtual()
     }
 
-    Text {
-        color: Config.theme.color.textMuted
-        text: "Select \"Flipped-Webcam\" in the app"
+    RowLayout {
+        Layout.fillWidth: true
+        spacing: Config.popup.spacing
+        uniformCellSizes: true
+
+        Repeater {
+            model: [
+                { method: "horizontal-flip", icon: "object-flip-horizontal-symbolic", text: "Mirror" },
+                { method: "vertical-flip", icon: "object-flip-vertical-symbolic", text: "Flip" },
+                { method: "rotate-180", icon: "object-rotate-right-symbolic", text: "Rotate" },
+            ]
+            delegate: CCButton {
+                required property var modelData
+                Layout.fillWidth: true
+                compact: true
+                icon: modelData.icon
+                text: modelData.text
+                state: Webcam.method === modelData.method
+                onClicked: Webcam.toggleMethod(modelData.method)
+            }
+        }
     }
 
-    CCButton {
-        Layout.fillWidth: true
-        icon: "object-flip-horizontal-symbolic"
-        text: "Mirror"
-        state: Webcam.method === "horizontal-flip"
-        onClicked: Webcam.toggleMethod("horizontal-flip")
-    }
-    CCButton {
-        Layout.fillWidth: true
-        icon: "object-flip-vertical-symbolic"
-        text: "Flip vertically"
-        state: Webcam.method === "vertical-flip"
-        onClicked: Webcam.toggleMethod("vertical-flip")
-    }
-    CCButton {
-        Layout.fillWidth: true
-        icon: "object-rotate-right-symbolic"
-        text: "Rotate 180°"
-        state: Webcam.method === "rotate-180"
-        onClicked: Webcam.toggleMethod("rotate-180")
+    Text {
+        color: Config.theme.color.textMuted
+        font: Config.cc.fontSmall
+        text: "Select “Flipped-Webcam” as the camera in the app"
     }
 }

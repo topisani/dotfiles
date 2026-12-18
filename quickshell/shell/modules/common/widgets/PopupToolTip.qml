@@ -36,8 +36,10 @@ ToolTip {
     }
 
     background: Rectangle {
-        color: Config.theme.color.background2
-        radius: 4
+        color: Config.theme.color.surface
+        radius: Config.popup.radius
+        border.width: Config.theme.borderWidth
+        border.color: Config.theme.color.border
     }
 
     contentItem: Text {

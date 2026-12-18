@@ -6,7 +6,7 @@ WrapperRectangle {
     Layout.fillWidth: true
     color: Config.cc.menuBackground
     margin: Config.cc.padding
-    radius: Config.cc.radius
+    radius: Config.theme.radiusLarge
     border.color: Config.cc.borderColor
     border.width: Config.cc.borderWidth
 }

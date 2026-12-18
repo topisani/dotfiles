@@ -1,14 +1,168 @@
-#!/usr/bin/env bash
-# jj diffstat — jj diff --stat, plus the net line delta (insertions - deletions).
-set -euo pipefail
+#!/usr/bin/env -S python3 -S
+"""jj diffstat: per-file +insertions -deletions, moved lines counted apart, and the net delta.
 
-out="$(jj diff --stat "$@")"
-printf '%s\n' "$out"
+Takes the same arguments as `jj diff`. A line is moved when it is part of a deleted block that
+reappears as an added block elsewhere (whitespace ignored, at least 20 alphanumeric characters
+per block, like git's --color-moved). Moved lines are left out of + and -; net is unchanged.
+"""
+import os
+import sys
 
-summary="$(printf '%s\n' "$out" | tail -n 1)"
-ins=0
-del=0
-[[ "$summary" =~ ([0-9]+)\ insertion ]] && ins="${BASH_REMATCH[1]}"
-[[ "$summary" =~ ([0-9]+)\ deletion ]] && del="${BASH_REMATCH[1]}"
+MIN_ALNUM = 20
+MAX_CANDS = 32
+MIN_BAR = 20
 
-printf 'net: %+d\n' "$((ins - del))"
+
+def parse(diff):
+    files = []  # [name, [runs]]; a run is [sign, [lines]], one per stretch of - or + lines
+    cur = run = None
+    old = None
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            old = None
+            cur = [line.partition(" b/")[2], []]
+            files.append(cur)
+            run = None
+        elif cur is None:
+            continue
+        elif line.startswith("rename from "):
+            old = line[12:]
+        elif line.startswith("rename to "):
+            cur[0] = rename(old, line[10:])
+        elif line.startswith(("--- ", "+++ ")) and run is None:
+            continue
+        elif line.startswith("@@"):
+            run = None
+        elif line[:1] in ("+", "-"):
+            if run is None or run[0] != line[0]:
+                run = [line[0], []]
+                cur[1].append(run)
+            run[1].append(line[1:])
+        else:
+            run = None
+    return files
+
+
+def rename(a, b):
+    """a/x/c, a/y/c -> a/{x => y}/c, splitting on whole path components."""
+    pa, pb = a.split("/"), b.split("/")
+    i = 0
+    while i < min(len(pa), len(pb)) - 1 and pa[i] == pb[i]:
+        i += 1
+    j = 0
+    while j < min(len(pa), len(pb)) - i - 1 and pa[-1 - j] == pb[-1 - j]:
+        j += 1
+    mid = f"{{{'/'.join(pa[i:len(pa) - j])} => {'/'.join(pb[i:len(pb) - j])}}}"
+    return "/".join(pa[:i] + [mid] + pa[len(pa) - j:])
+
+
+def key(s):
+    return "".join(s.split())
+
+
+def mark_moved(files):
+    """Returns {(file, run, line)} of moved lines, matching added blocks against deleted ones."""
+    keys = {id(r): [key(x) for x in r[1]] for f in files for r in f[1]}
+    rid = {id(r): (fi, ri) for fi, f in enumerate(files) for ri, r in enumerate(f[1])}
+    # Blocks start only on lines with content that are not too common: `}` and blank lines
+    # would otherwise make this quadratic.
+    index = {}
+    for f in files:
+        for r in f[1]:
+            if r[0] == "-":
+                for i, k in enumerate(keys[id(r)]):
+                    if any(c.isalnum() for c in k):
+                        index.setdefault(k, []).append((r, i))
+    used = set()
+    moved = set()
+    for f in files:
+        for a in f[1]:
+            if a[0] != "+":
+                continue
+            ak = keys[id(a)]
+            i = 0
+            while i < len(ak):
+                best = None
+                cands = index.get(ak[i], ())
+                for d, j in cands if len(cands) <= MAX_CANDS else ():
+                    dk = keys[id(d)]
+                    n = 0
+                    while (i + n < len(ak) and j + n < len(dk)
+                           and ak[i + n] == dk[j + n] and (id(d), j + n) not in used):
+                        n += 1
+                    if n and (best is None or n > best[2]):
+                        best = (d, j, n)
+                if best and sum(c.isalnum() for k in ak[i:i + best[2]] for c in k) >= MIN_ALNUM:
+                    d, j, n = best
+                    for k in range(n):
+                        used.add((id(d), j + k))
+                        moved.add((*rid[id(d)], j + k))
+                        moved.add((*rid[id(a)], i + k))
+                    i += n
+                else:
+                    i += 1
+    return moved
+
+
+def main():
+    r, w = os.pipe()
+    pid = os.posix_spawnp("jj", ["jj", "diff", "--git", "--context=0", "--color=never", *sys.argv[1:]],
+                          os.environ, file_actions=[(os.POSIX_SPAWN_DUP2, w, 1),
+                                                    (os.POSIX_SPAWN_CLOSE, r)])
+    os.close(w)
+    with open(r, encoding="utf-8", errors="replace") as f:
+        diff = f.read()
+    code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    if code:
+        sys.exit(code)
+    files = parse(diff)
+    moved = mark_moved(files)
+
+    rows = []
+    tot = {"+": 0, "-": 0, "~": 0}
+    for fi, (name, runs) in enumerate(files):
+        c = {"+": 0, "-": 0, "~": 0}
+        for ri, (sign, lines) in enumerate(runs):
+            for li in range(len(lines)):
+                c["~" if (fi, ri, li) in moved else sign] += 1
+        for k in tot:
+            tot[k] += c[k]
+        rows.append((name, c))
+
+    tty = sys.stdout.isatty()
+    color = {"+": "\033[32m", "-": "\033[31m", "~": "\033[2m"} if tty else {}
+    reset = "\033[0m" if tty else ""
+    try:
+        cols = int(os.environ["COLUMNS"])
+    except (KeyError, ValueError):
+        try:
+            cols = os.get_terminal_size(sys.stdout.fileno()).columns
+        except OSError:
+            cols = 80
+
+    def num(sign, v):
+        return f"{sign}{v}" if v else ""
+
+    wn = {s: max((len(num(s, c[s])) for _, c in rows), default=0) for s in "+-~"}
+    nums_w = wn["+"] + wn["-"] + wn["~"] + 2
+    w = min(max((len(n) for n, _ in rows), default=0), max(cols - nums_w - 3 - 1 - MIN_BAR, 10))
+    bar_w = max(cols - w - 3 - nums_w - 1, 1)
+    most = max((sum(c.values()) for _, c in rows), default=0)
+
+    def scale(v):  # like git: any change gets a mark, the biggest file fills the width
+        if most <= bar_w or not v:
+            return v
+        return 1 + v * (bar_w - 3) // most
+
+    for name, c in rows:
+        if len(name) > w:
+            name = "..." + name[len(name) - w + 3:]
+        nums = " ".join(f"{num(s, c[s]):>{wn[s]}}" for s in "+-~")
+        bar = "".join(f"{color.get(s, '')}{s * scale(c[s])}{reset}" for s in "+-~" if c[s])
+        print(f"{name:<{w}} | {nums} {bar}".rstrip())
+    n = len(rows)
+    print(f"{n} file{'s' if n != 1 else ''} changed, +{tot['+']} -{tot['-']}, ~{tot['~'] // 2} moved")
+    print(f"net: {tot['+'] - tot['-']:+d}")
+
+
+main()

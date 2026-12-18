@@ -1,6 +1,4 @@
 {
-  "lastQuery": "it fails and turns back off",
-  "perAgentQuery": {},
   "graftReads": 0,
   "sourceReads": 0,
   "savedTokens": 0,
@@ -8,5 +6,6 @@
   "nudges": 0,
   "inputCostMicros": 3161510,
   "inputTokensBilled": 14314063,
-  "lastBillingUuid": "bc241f7e-6f30-4925-a48c-4e00e0820ba7"
+  "lastBillingUuid": "bc241f7e-6f30-4925-a48c-4e00e0820ba7",
+  "summarized": true
 }

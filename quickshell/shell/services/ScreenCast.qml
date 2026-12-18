@@ -10,15 +10,18 @@ Singleton {
     // Active casts as reported by `niri msg casts`
     property var casts: []
     readonly property bool active: casts.length > 0
+    readonly property bool streaming: casts.some(c => c.is_active)
     readonly property var dynamicCast: casts.find(c => c.is_dynamic_target) ?? null
 
-    // Emitted when a new dynamic cast session appears
+    // Emitted when a new dynamic cast session appears. Sessions that already
+    // exist when the shell starts are not announced.
     signal dynamicCastStarted
 
     property var _lastSession: null
+    property bool _seeded: false
     onDynamicCastChanged: {
         const id = dynamicCast?.session_id ?? null;
-        if (id !== null && id !== _lastSession) dynamicCastStarted();
+        if (_seeded && id !== null && id !== _lastSession) dynamicCastStarted();
         _lastSession = id;
     }
 
@@ -53,10 +56,12 @@ Singleton {
         stdout: StdioCollector {
             onStreamFinished: {
                 try {
-                    root.casts = JSON.parse(text);
+                    // Skip the shell's own captures (output mirroring)
+                    root.casts = JSON.parse(text).filter(c => c.pid !== Quickshell.processId);
                 } catch (e) {
                     root.casts = [];
                 }
+                root._seeded = true;
             }
         }
     }

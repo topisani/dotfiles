@@ -6,7 +6,15 @@ Row {
     id: root
     spacing: 5
     
-    property var focusedWindow: Niri.focusedWindow || Niri.windows.findById(Niri.workspaces.focusedWorkspace?.activeWindowId || 0)
+    // Screen whose active window to show; falls back to the globally focused window.
+    property var screen
+    readonly property var output: Niri.outputFor(screen)
+    readonly property bool isFocusedOutput: output?.isFocused ?? true
+    property var focusedWindow: output ? output.activeWindow
+        : Niri.focusedWindow || Niri.windows.findById(Niri.workspaces.focusedWorkspace?.activeWindowId || 0)
+
+    // Dim the title on screens other than the focused one.
+    opacity: isFocusedOutput || Niri.outputs.count < 2 ? 1 : 0.6
     
     Image {
         anchors.verticalCenter: parent.verticalCenter

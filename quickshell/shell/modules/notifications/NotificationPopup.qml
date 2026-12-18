@@ -17,7 +17,7 @@ Item {
     id: root
 
     property real panelOpacity: root.shouldShow ? 1.0 : 0
-    property bool shouldShow: hasPopupNotifications && Notifications.showPopups
+    property bool shouldShow: hasPopupNotifications && Notifications.showPopups && !Notifications.doNotDisturb
     
     property bool hasPopupNotifications: {
         for (let i = 0; i < Notifications.notifications.count; i++) {
@@ -40,8 +40,17 @@ Item {
 
         PanelWindow {
             id: overlayPanel
+            screen: Niri.focusedScreen
             WlrLayershell.layer: WlrLayer.Overlay
-            focusable: false
+            // Keyboard input (on click) only while a reply field is shown, e.g. a pairing PIN.
+            focusable: {
+                for (let i = 0; i < cards.count; i++) {
+                    const card = cards.itemAt(i);
+                    if (card?.visible && card.notification.hasInlineReply)
+                        return true;
+                }
+                return false;
+            }
 
             anchors {
                 top: true
@@ -53,21 +62,35 @@ Item {
 
             color: "transparent"
 
+            // The window has room around the cards for their shadows; only the cards take input.
+            mask: Region {
+                regions: {
+                    const r = [];
+                    for (let i = 0; i < cards.count; i++) {
+                        const card = cards.itemAt(i);
+                        if (card?.visible) r.push(card.inputRegion);
+                    }
+                    return r;
+                }
+            }
+
             ColumnLayout {
                 id: panel
                 anchors.top: parent.top
                 anchors.right: parent.right
-                anchors.margins: 20
-                width: 400
-                spacing: 10
+                anchors.margins: 2 * Config.theme.spacing
+                width: Config.notifications.popupWidth
+                spacing: Config.theme.spacing
                 opacity: root.panelOpacity
                 
                 Repeater {
+                    id: cards
                     model: Notifications.notifications
                     
                     NotificationCard {
                         id: item
                         required property Notifications.Notification modelData;
+                        readonly property Region inputRegion: Region { item: item }
                         notification: modelData
                         visible: modelData.showPopup
                         Layout.fillWidth: true
@@ -86,7 +109,7 @@ Item {
                             shadowHorizontalOffset: 0
                             shadowBlur: 1
                             blurMultiplier: 1
-                            shadowColor: "#40000000"
+                            shadowColor: Config.theme.color.shadowSoft
                         }
                     }
                 }

@@ -8,7 +8,7 @@ import qs.services
 
 ColumnLayout {
     id: root
-    spacing: 6
+    spacing: Config.popup.spacing
 
     signal itemTriggered
 
@@ -23,19 +23,28 @@ ColumnLayout {
 
     function targetText(): string {
         if (!ScreenCast.active) return "No active screencast";
-        if (!ScreenCast.dynamicCast) return "No dynamic cast (targets are fixed)";
+        if (!ScreenCast.dynamicCast) return "Targets are chosen by the app";
         return "Sharing " + describe(target);
     }
 
-    Text {
-        text: root.targetText()
-        color: Config.theme.color.text
-        font.bold: true
+    PopupHeader {
+        icon: "media-record-symbolic"
+        title: "Screen sharing"
+        subtitle: root.targetText()
+        accent: ScreenCast.streaming ? Config.theme.color.errorMuted : Config.theme.color.inactive
+    }
+
+    SectionHeader {
+        Layout.topMargin: Config.popup.padding
+        visible: ScreenCast.dynamicCast !== null
+        text: "Share"
     }
 
     CCButton {
         Layout.fillWidth: true
+        compact: true
         visible: ScreenCast.dynamicCast !== null
+        state: root.target?.Window !== undefined
         icon: "input-mouse-symbolic"
         text: "Select window…"
         onClicked: {
@@ -49,7 +58,8 @@ ColumnLayout {
         delegate: CCButton {
             required property var modelData
             Layout.fillWidth: true
-            icon: "video-display-symbolic"
+            compact: true
+            icon: "monitor-symbolic"
             text: "Monitor " + modelData.name
             state: root.target?.Output?.name === modelData.name
             onClicked: ScreenCast.targetMonitor(modelData.name)
@@ -58,10 +68,18 @@ ColumnLayout {
 
     CCButton {
         Layout.fillWidth: true
+        compact: true
         visible: ScreenCast.dynamicCast !== null
+        state: root.describe(root.target) === "nothing"
         icon: "action-unavailable-symbolic"
         text: "Share nothing"
         onClicked: ScreenCast.targetNothing()
+    }
+
+    SectionHeader {
+        Layout.topMargin: Config.popup.padding
+        visible: ScreenCast.casts.length > 0
+        text: "Sessions"
     }
 
     Repeater {
@@ -70,17 +88,29 @@ ColumnLayout {
             id: castRow
             required property var modelData
             Layout.fillWidth: true
-            spacing: 6
-            readonly property bool stoppable: modelData.kind === "PipeWire"
+            spacing: Config.popup.spacing
 
+            Rectangle {
+                implicitWidth: 8
+                implicitHeight: 8
+                radius: 4
+                color: castRow.modelData.is_active ? Config.theme.color.error : Config.theme.color.inactive
+            }
             Text {
                 Layout.fillWidth: true
-                color: Config.theme.color.textMuted
+                color: Config.theme.color.text
+                font: Config.cc.fontSmall
                 elide: Text.ElideRight
-                text: root.describe(castRow.modelData.target) + " (pid " + castRow.modelData.pid + ", " + castRow.modelData.kind + ")"
+                text: root.describe(castRow.modelData.target) + (castRow.modelData.is_active ? "" : " (idle)")
+            }
+            Text {
+                color: Config.theme.color.textMuted
+                font: Config.cc.fontSmall
+                text: (castRow.modelData.pid != null ? "pid " + castRow.modelData.pid + " · " : "") + castRow.modelData.kind
             }
             CCButton {
-                visible: castRow.stoppable
+                visible: castRow.modelData.kind === "PipeWire"
+                compact: true
                 icon: "media-playback-stop-symbolic"
                 text: "Stop"
                 onClicked: ScreenCast.stop(castRow.modelData.session_id)
