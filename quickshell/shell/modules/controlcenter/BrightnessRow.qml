@@ -18,7 +18,7 @@ RowLayout {
     readonly property var nightLight: Services.NightLight
 
     // Values can change elsewhere (keys, other tools): re-read on every open
-    readonly property bool shown: QsWindow.window?.visible ?? false
+    required property bool shown
     onShownChanged: if (shown)
         Services.Brightness.refresh()
 

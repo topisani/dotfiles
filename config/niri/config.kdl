@@ -438,10 +438,10 @@ binds {
 
     Mod+Shift+Return { spawn "ghostty" "--command=distrobox enter arch"; }
     Mod+Return { spawn-sh "ghostty --working-directory=$HOME"; }
-    Mod+Space hotkey-overlay-title="Launcher" { spawn "~/.dotfiles/quickshell/run.sh" "ipc" "call" "launcher" "toggle"; }
-    Mod+e hotkey-overlay-title="Switch Window" { spawn "~/.dotfiles/quickshell/run.sh" "ipc" "call" "launcher" "toggleMode" "windows"; }
-    Mod+P { spawn "~/.dotfiles/quickshell/run.sh" "ipc" "call" "shell" "toggleBar"; }
-    Mod+Semicolon { spawn "~/.dotfiles/quickshell/run.sh" "ipc" "call" "shell" "toggleCC"; }
+    Mod+Space hotkey-overlay-title="Launcher" { spawn-sh "echo launcher all | nc -U --send-only $XDG_RUNTIME_DIR/quickshell-keys.sock"; }
+    Mod+e hotkey-overlay-title="Switch Window" { spawn-sh "echo launcher windows | nc -U --send-only $XDG_RUNTIME_DIR/quickshell-keys.sock"; }
+    Mod+P { spawn-sh "echo bar | nc -U --send-only $XDG_RUNTIME_DIR/quickshell-keys.sock"; }
+    Mod+Semicolon { spawn-sh "echo cc | nc -U --send-only $XDG_RUNTIME_DIR/quickshell-keys.sock"; }
     // Mod+P { spawn "killall" "-SIGUSR1" "waybar"; }
     Mod+C { spawn "qalculate-qt"; }
 
@@ -449,8 +449,8 @@ binds {
     XF86AudioLowerVolume allow-when-locked=true { spawn "wpctl" "set-volume" "@DEFAULT_AUDIO_SINK@" "5%-" "-l" "1.0"; }
     XF86AudioMute        allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SINK@" "toggle"; }
     XF86AudioMicMute     allow-when-locked=true { spawn "wpctl" "set-mute" "@DEFAULT_AUDIO_SOURCE@" "toggle"; }
-    XF86MonBrightnessUp   allow-when-locked=true { spawn "~/.dotfiles/quickshell/run.sh" "ipc" "call" "brightness" "adjust" "5"; }
-    XF86MonBrightnessDown allow-when-locked=true { spawn "~/.dotfiles/quickshell/run.sh" "ipc" "call" "brightness" "adjust" "-5"; }
+    XF86MonBrightnessUp   allow-when-locked=true { spawn-sh "echo brightness 5 | nc -U --send-only $XDG_RUNTIME_DIR/quickshell-keys.sock"; }
+    XF86MonBrightnessDown allow-when-locked=true { spawn-sh "echo brightness -5 | nc -U --send-only $XDG_RUNTIME_DIR/quickshell-keys.sock"; }
     XF86AudioPlay { spawn "playerctl" "play"; }
     XF86AudioPause { spawn "playerctl" "pause"; }
 

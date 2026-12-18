@@ -40,8 +40,9 @@ ColumnLayout {
         return amplitude > 0 ? Math.max(0, 1 + Math.log10(amplitude) / 3) : 0;
     }
 
-    // Meters run only while the mixer is on screen (the control center's window is kept)
-    readonly property bool shown: visible && (QsWindow.window?.visible ?? false)
+    // Meters run only while the mixer is on screen. The control center sets this itself, as
+    // its window stays mapped while closed.
+    property bool shown: visible && (QsWindow.window?.visible ?? false)
     readonly property real volume: Pipewire.defaultAudioSink?.audio.volume || 0.0
     readonly property bool muted: Pipewire.defaultAudioSink?.audio.muted || false
     property alias expanded: devices.visible

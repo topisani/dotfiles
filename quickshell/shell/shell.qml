@@ -97,13 +97,45 @@ ShellRoot {
 
     Mirrors {}
 
-    Launcher {}
+    Launcher {
+        id: launcher
+    }
 
     NotificationPopup {
         id: notificationPopup
     }
 
+    // Fast path for keybinds: one command per line, skipping the ~100ms startup of the
+    // quickshell binary that `quickshell ipc` needs.
+    SocketServer {
+        active: true
+        path: Quickshell.env("XDG_RUNTIME_DIR") + (Quickshell.env("QS_NESTED") ? "/quickshell-keys-nested.sock" : "/quickshell-keys.sock")
+        handler: Socket {
+            parser: SplitParser {
+                onRead: line => {
+                    const [cmd, arg] = line.split(" ");
+                    switch (cmd) {
+                    case "launcher":
+                        launcher.toggle(arg);
+                        break;
+                    case "bar":
+                        shellIpc.toggleBar();
+                        break;
+                    case "cc":
+                        shellIpc.toggleCC();
+                        break;
+                    case "brightness":
+                        Brightness.adjust(Number(arg) / 100);
+                        Brightness.changed();
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     IpcHandler {
+        id: shellIpc
         target: "shell"
 
         function toggleBar() {

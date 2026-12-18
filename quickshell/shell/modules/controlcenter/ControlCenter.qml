@@ -24,7 +24,11 @@ Item {
     }
 
     property bool shouldShow: false
-    onShouldShowChanged: if (!shouldShow) panel = ""
+    onShouldShowChanged: {
+        if (!shouldShow)
+            panel = "";
+        lastStep = Date.now();
+    }
     // Menu shown below the tiles: "network", "bluetooth", "drives", "tray:<item id>" or ""
     property string panel: ""
     function togglePanel(name: string) {
@@ -45,12 +49,26 @@ Item {
     readonly property var openTrayItem: panel.startsWith("tray:") ? trayItems.find(it => `tray:${it.id}` === panel) ?? null : null
     // Screen to open on; set by whoever opens it. Falls back to the niri-focused screen.
     property var screen: null
-    property real panelOpacity: root.shouldShow ? 1.0 : 0
 
-    Behavior on panelOpacity {
-        NumberAnimation {
-            duration: Config.theme.animationDuration
-        }
+    // Slide progress, advanced on every drawn frame: with Qt's basic render loop (the default
+    // on NVIDIA) animations only step every 16 ms, which is visible on fast displays.
+    property real panelOpacity: 0
+    property double lastStep: 0
+    function step() {
+        const target = shouldShow ? 1 : 0;
+        if (panelOpacity === target)
+            return;
+        const now = Date.now();
+        const delta = (now - lastStep) / Config.theme.animationDuration;
+        lastStep = now;
+        panelOpacity = shouldShow ? Math.min(1, panelOpacity + delta) : Math.max(0, panelOpacity - delta);
+    }
+    // Starts the slide, and finishes it even if no frames are drawn
+    Timer {
+        running: root.panelOpacity !== (root.shouldShow ? 1 : 0)
+        interval: 16
+        repeat: true
+        onTriggered: root.step()
     }
 
     // Created once and kept: building it on every open is noticeably slow
@@ -60,10 +78,17 @@ Item {
 
         PanelWindow {
             id: overlayPanel
-            visible: root.shouldShow || root.panelOpacity > 0
-            screen: root.screen ?? Services.Niri.focusedScreen
-            WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.focusable: true
+            // Mapping the window takes longer than the slide-in, so it stays mapped: while
+            // closed it is click-through, below everything, on the focused screen.
+            readonly property bool shown: root.shouldShow || root.panelOpacity > 0
+            screen: (shown ? root.screen : null) ?? Services.Niri.focusedScreen
+            mask: shown ? null : noInput
+            WlrLayershell.layer: shown ? WlrLayer.Overlay : WlrLayer.Background
+            WlrLayershell.focusable: shown
+
+            Region {
+                id: noInput
+            }
 
             anchors {
                 top: true
@@ -76,6 +101,13 @@ Item {
 
             Rectangle {
                 id: cc
+
+                Connections {
+                    target: cc.Window.window
+                    function onFrameSwapped() {
+                        root.step();
+                    }
+                }
 
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
@@ -362,6 +394,7 @@ Item {
                             WideTile {
                                 expanded: root.panel === "audio"
                                 AudioMixer {
+                                    shown: overlayPanel.shown
                                     Layout.fillWidth: true
                                     externalMenu: true
                                     menuOpen: root.panel === "audio"
@@ -371,6 +404,8 @@ Item {
                             WideTile {
                                 expanded: root.panel === "brightness"
                                 BrightnessRow {
+                                    // Reading brightness spawns processes: wait for the slide
+                                    shown: root.panelOpacity === 1
                                     Layout.fillWidth: true
                                     menuOpen: root.panel === "brightness"
                                     onMenuRequested: root.togglePanel("brightness")
