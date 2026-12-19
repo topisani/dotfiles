@@ -13,6 +13,7 @@ import qs.modules.lock
 import qs.modules.polkit
 import qs.modules.bluetooth
 import qs.modules.network
+import qs.modules.keyring
 import qs.modules.displays
 import qs.modules.launcher
 import qs.services
@@ -92,6 +93,8 @@ ShellRoot {
     BluetoothAgent {}
 
     SecretAgent {}
+
+    KeyringPrompt {}
 
     DisplaySettings {}
 
