@@ -52,6 +52,19 @@ func (r Repo) run(stdin string, args ...string) (string, error) {
 // lock takes an exclusive flock on jt.lock in the repo store every workspace
 // shares; nil when there's no repo to lock (jj then reports that itself).
 func (r Repo) lock() func() {
+	store := r.store()
+	if store == "" {
+		return nil
+	}
+	unlock, err := flock(filepath.Join(store, "jt.lock"), syscall.LOCK_EX)
+	if err != nil {
+		return nil
+	}
+	return unlock
+}
+
+// store is the repo directory every workspace shares, "" outside a repo.
+func (r Repo) store() string {
 	dir := r.Dir
 	if dir == "" {
 		dir, _ = os.Getwd()
@@ -67,19 +80,11 @@ func (r Repo) lock() func() {
 					store = filepath.Join(jjDir, store)
 				}
 			}
-			f, err := os.OpenFile(filepath.Join(store, "jt.lock"), os.O_CREATE|os.O_RDWR, 0o644)
-			if err != nil {
-				return nil
-			}
-			if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-				f.Close()
-				return nil
-			}
-			return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }
+			return store
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return nil
+			return ""
 		}
 		dir = parent
 	}

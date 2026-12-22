@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/spf13/cobra"
 
@@ -68,6 +69,8 @@ type briefData struct {
 	Dir    string
 	Base   string
 	Verify string
+	Full   string // jt.verify-full
+	Rules  string // the text of jt.brief
 }
 
 func briefCmd() *cobra.Command {
@@ -77,7 +80,11 @@ func briefCmd() *cobra.Command {
 		Short: "a complete worker prompt: the tasks plus how to work them",
 		Long: `Print a complete prompt for a worker. An orchestrator can hand a subagent just
 "cd <lane> && jt brief <id>, then follow it" and never hold the task body or the
-working rules in its own context. --lane names a workspace (created if needed).`,
+working rules in its own context. --lane names a workspace (created if needed).
+
+The text of the file jt.brief names (a path in the repo, read from the commit the
+task will build on) is added as the project's rules, which win over the generic
+ones.`,
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: completeTasks,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -85,7 +92,10 @@ working rules in its own context. --lane names a workspace (created if needed).`
 			if err != nil {
 				return err
 			}
-			d := briefData{Base: base, Verify: repo.Config("jt.verify")}
+			d := briefData{Base: base, Verify: repo.Config("jt.verify"), Full: repo.Config("jt.verify-full")}
+			if d.Rules, err = repo.ProjectBrief(base); err != nil {
+				return err
+			}
 			for _, q := range args {
 				t, err := b.Resolve(q)
 				if err != nil {
@@ -104,7 +114,7 @@ working rules in its own context. --lane names a workspace (created if needed).`
 		},
 	})
 	c.Flags().StringVar(&lane, "lane", "", "workspace the worker runs in")
-	c.Flags().StringVar(&base, "base", "", "workspace whose tip to build on")
+	c.Flags().StringVar(&base, "base", "", "workspace or revision whose tip to build on (default jt.base)")
 	return c
 }
 
@@ -230,7 +240,16 @@ func landCmd() *cobra.Command {
 finished task not yet there, parents first), so they join that line and its tip
 advances. The worker's own commits under and over a task in its lane (not other
 tasks) come with it. Prints the new tip and any conflicted commits; stops with exit
-1 at the first conflict. Clean is only textual, so run "jt verify" afterwards.`,
+1 at the first conflict. Clean is only textual, so run "jt verify" afterwards.
+
+If jt.land is set, that command does the moving: it runs at the workspace root with
+the change id as its last argument and JT_INTO naming the target workspace, and
+must leave the change an ancestor of that workspace's @. "jt land" inside it does
+jt's own rebase, so it can wrap that.
+
+If jt.verify-full is set, it then runs on the new tip in the background, in a
+workspace of its own (jt-full). "jt status" shows the result; a failure is filed as
+a P0 task.`,
 		ValidArgsFunction: completeTasks,
 		RunE: func(_ *cobra.Command, args []string) error {
 			if all {
@@ -245,18 +264,83 @@ tasks) come with it. Prints the new tip and any conflicted commits; stops with e
 			} else if len(args) == 0 {
 				return errors.New("land what? give ids, or --all")
 			}
+			landed := ""
+			var err error
 			for _, id := range args {
-				if err := report(repo.Land(id, into, force)); err != nil {
-					return err
+				var res *core.Result
+				res, err = repo.Land(id, into, force)
+				if err == nil && res.Landed && res.Task != nil {
+					landed = res.Task.ID
+				}
+				if err = report(res, err); err != nil {
+					break
 				}
 			}
-			return nil
+			// Also when a later one was refused: what landed before it still needs
+			// the check. Once, on the final tip, not per task.
+			if landed != "" && !core.Landing() && repo.Config("jt.verify-full") != "" {
+				if ferr := startFull(into, landed); ferr != nil {
+					fmt.Fprintf(os.Stderr, "jt: warning: landed, but the full check didn't start: %v\n", ferr)
+				}
+			}
+			return err
 		},
 	})
 	c.Flags().StringVar(&into, "into", "default", "target workspace")
 	c.Flags().BoolVar(&force, "force", false, "land an unfinished task")
 	c.Flags().BoolVar(&all, "all", false, "every finished task not yet in the line")
 	return c
+}
+
+// startFull queues the full check on the landed tip and starts a process for it
+// that outlives this one and its terminal.
+func startFull(into, landed string) error {
+	run, err := repo.QueueFull(into, landed)
+	if err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(exe, fullRunName)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	if jsonOut {
+		return printJSON(map[string]any{"verify_full": run})
+	}
+	fmt.Printf("jt: full check started in the background on %s; `jt status` shows the result\n", run.ID)
+	return cmd.Process.Release()
+}
+
+const fullRunName = "verify-full-run"
+
+// fullRunCmd is the background process startFull starts.
+func fullRunCmd() *cobra.Command {
+	return group("run", &cobra.Command{
+		Use:    fullRunName,
+		Short:  "run queued full checks (started by jt land)",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+		RunE:   func(*cobra.Command, []string) error { return repo.RunFull() },
+	})
+}
+
+func promoteCmd() *cobra.Command {
+	return group("run", &cobra.Command{
+		Use:   "promote [revision]",
+		Short: "move the jt.main bookmark to a commit that passed the full check",
+		Long: `Move the bookmark jt.main names to the latest commit that passed jt.verify-full, or
+to the given revision if that one passed. A rewritten message (jt strip) keeps the
+pass; changed files lose it. Never moves the bookmark backwards, and never pushes.`,
+		Args: cobra.MaximumNArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			note, err := repo.Promote(strings.Join(args, ""))
+			return report(&core.Result{Note: note}, err)
+		},
+	})
 }
 
 // ---------------------------------------------------------------- install

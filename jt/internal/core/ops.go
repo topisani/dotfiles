@@ -22,6 +22,7 @@ type Result struct {
 	Task     *Task    `json:"task,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
 	Note     string   `json:"note,omitempty"`
+	Landed   bool     `json:"landed,omitempty"` // Land moved it, rather than finding it there
 }
 
 func (r Repo) resolve(q string) (*Board, *Task, error) {
@@ -50,15 +51,34 @@ func (r Repo) result(id string, note string, warns ...string) (*Result, error) {
 	return res, nil
 }
 
-// Tip is the revision new work should build on, seen from a workspace's @ ("" is
-// this workspace). Open tasks don't count: their code isn't finished. Done and
+// baseRev turns a base into a revision: a workspace's name means its @, anything
+// else is a revision already. "" is jt.base, or this workspace's @ without one.
+func (r Repo) baseRev(base string) (string, error) {
+	if base == "" {
+		base = r.Config("jt.base")
+	}
+	if base == "" {
+		return "@", nil
+	}
+	out, err := r.read("workspace", "list", "-T", `name ++ "\n"`)
+	if err != nil {
+		return "", err
+	}
+	if slices.Contains(strings.Split(out, "\n"), base) {
+		return base + "@", nil
+	}
+	return "(" + base + ")", nil
+}
+
+// Tip is the revision new work should build on, seen from a base (see baseRev;
+// "" is the default one). Open tasks don't count: their code isn't finished. Done and
 // testing tasks do — their code is buildable-on, which is what makes a run
 // accumulate as one line. Empty commits don't: an undescribed one is jj's scratch
 // working copy, and an empty task (moot, or still a placeholder) is no work.
-func (r Repo) Tip(workspace string) (string, error) {
-	rev := "@"
-	if workspace != "" {
-		rev = workspace + "@"
+func (r Repo) Tip(base string) (string, error) {
+	rev, err := r.baseRev(base)
+	if err != nil {
+		return "", err
 	}
 	set := fmt.Sprintf(`heads(::%s ~ %s ~ (empty() & (description(exact:"") | %s)))`, rev, openRevset, TasksRevset)
 	out, err := r.read("log", "-r", set, "--no-graph", "-T", `change_id.shortest(8) ++ "\n"`)
@@ -203,7 +223,7 @@ func (r Repo) Set(q string, kvs [][2]string) (*Result, error) {
 type StartOpts struct {
 	Force    bool
 	NoRebase bool
-	Base     string // build on this workspace's tip rather than our own
+	Base     string // build on this workspace's or revision's tip; "" is jt.base, else our own
 	In       string // refuse unless run from this workspace
 }
 
@@ -302,6 +322,17 @@ func (r Repo) rebaseForStart(b *Board, t *Task, base string) (rebasedOnto string
 	}
 	if t.ID == tip || (len(t.Parents) == 1 && t.Parents[0] == tip) {
 		return "", nil, nil
+	}
+	// With jt.base the tip leaves out this lane's own unlanded work. A task whose
+	// blocker was just finished here, on top of that tip, already sits right.
+	if base == "" && len(t.Parents) == 1 && b.ByID[t.Parents[0]] != nil && r.Config("jt.base") != "" {
+		over, err := r.read("log", "-r", fmt.Sprintf("%s & ::%s", tip, t.Parents[0]), "--no-graph", "-T", `"x"`)
+		if err != nil {
+			return "", nil, err
+		}
+		if over != "" {
+			return "", nil, nil
+		}
 	}
 	// An ancestor of the tip got built over, and working it there would miss all
 	// of that. An empty one can be lifted out; one with code is part of the line.
@@ -853,6 +884,8 @@ func (r Repo) Reap(ids []string, here bool) ([]Reaped, error) {
 // sibling. Inserting before @ makes it part of the line.
 //
 // Clean here is textual, not semantic — the caller still has to run verify.
+//
+// jt.land, if set, does the moving instead; the checks around it are the same.
 func (r Repo) Land(q, into string, force bool) (*Result, error) {
 	if into == "" {
 		into = "default"
@@ -868,31 +901,47 @@ func (r Repo) Land(q, into string, force bool) (*Result, error) {
 	if t.Needs != "" {
 		return nil, fmt.Errorf("%s needs %s, which hasn't landed", t.ID, t.Needs)
 	}
-	in, err := r.read("log", "-r", fmt.Sprintf("%s & ::%s", t.ID, target), "--no-graph", "-T", `"x"`)
-	if err != nil {
-		return nil, err
+	inLine := func() (bool, error) {
+		in, err := r.read("log", "-r", fmt.Sprintf("%s & ::%s", t.ID, target), "--no-graph", "-T", `"x"`)
+		return in != "", err
 	}
-	if in != "" {
+	if in, err := inLine(); err != nil {
+		return nil, err
+	} else if in {
 		return r.result(t.ID, "already in "+into+"'s line")
 	}
-	stack, warn, err := r.landStack(t.ID, target)
-	if err != nil {
-		return nil, err
-	}
-	args := []string{"rebase"}
-	for _, id := range stack {
-		args = append(args, "-r", id)
-	}
-	if _, err := r.run("", append(args, "--insert-before", target, "--quiet")...); err != nil {
-		return nil, err
-	}
 	note := "landed in " + into + "'s line"
-	if n := len(stack) - 1; n > 0 {
-		note += fmt.Sprintf(" with %d side commit(s) of its lane", n)
-	}
 	var warns []string
-	if warn != "" {
-		warns = append(warns, warn)
+	if command := r.Config("jt.land"); command != "" && !Landing() {
+		out, err := r.landCommand(command, t.ID, into)
+		if err != nil {
+			return nil, err
+		}
+		if in, err := inLine(); err != nil || !in {
+			return nil, fmt.Errorf("jt.land exited 0, but %s isn't in %s's line (an ancestor of %s): %s\n%s", t.ID, into, target, command, out)
+		}
+		note += " by jt.land"
+		if out != "" {
+			note += ":\n" + out + "\n"
+		}
+	} else {
+		stack, warn, err := r.landStack(t.ID, target)
+		if err != nil {
+			return nil, err
+		}
+		args := []string{"rebase"}
+		for _, id := range stack {
+			args = append(args, "-r", id)
+		}
+		if _, err := r.run("", append(args, "--insert-before", target, "--quiet")...); err != nil {
+			return nil, err
+		}
+		if n := len(stack) - 1; n > 0 {
+			note += fmt.Sprintf(" with %d side commit(s) of its lane", n)
+		}
+		if warn != "" {
+			warns = append(warns, warn)
+		}
 	}
 	conf, err := r.read("log", "-r", "conflicts() & mutable()", "--no-graph", "-T",
 		`change_id.shortest(8) ++ if(working_copies, " (" ++ working_copies ++ ")") ++ " " ++ description.first_line() ++ "\n"`)
@@ -904,6 +953,9 @@ func (r Repo) Land(q, into string, force bool) (*Result, error) {
 	}
 	tip, _ := r.read("log", "-r", target+"-", "--no-graph", "-T", `change_id.shortest(8) ++ " " ++ description.first_line()`)
 	res, err := r.result(t.ID, note+"; tip "+strings.TrimSpace(tip)+"; run verify, a clean rebase isn't proof", warns...)
+	if err == nil {
+		res.Landed = true
+	}
 	if err == nil && res.Task != nil && res.Task.Conflict {
 		return res, fmt.Errorf("%s conflicts after landing", t.ID)
 	}

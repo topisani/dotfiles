@@ -40,6 +40,22 @@ ColumnLayout {
     }
 
     SectionHeader {
+        visible: Services.Battery.chargeLimitSupported
+        text: "Battery"
+    }
+
+    ListRow {
+        visible: Services.Battery.chargeLimitSupported
+        icon: "battery-full-charged-symbolic"
+        text: "Only charge to 80%"
+        detail: "Extends battery lifespan"
+        active: Services.Battery.chargeLimit
+        busy: Services.Battery.chargeLimitBusy
+        trailingIcons: Services.Battery.chargeLimit ? ["checkmark-symbolic"] : []
+        onClicked: Services.Battery.setChargeLimit(!Services.Battery.chargeLimit)
+    }
+
+    SectionHeader {
         visible: root.tuned.common.length < root.tuned.profiles.length
         actionText: root.showAll ? "Show fewer" : "Show all"
         onAction: root.showAll = !root.showAll

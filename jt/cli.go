@@ -38,9 +38,22 @@ Statuses: todo ready doing investigating blocked testing deferred done
   done      confirmed but not cleaned up; "jt strip" takes it off the graph for good
   deferred  shelved: never ready, never raised again until revived
 
-Bare "jt" opens the TUI in a terminal and prints the board otherwise.`
+Settings, all optional, per repo: jj config set --repo <key> "<value>"
+  jt.verify       quick check "jt finish" runs
+  jt.verify-full  slow, whole check, run in the background after "jt land"
+  jt.brief        file whose text "jt brief" appends as the project's rules
+  jt.base         default --base, and parent for "jt new": a workspace or a
+                  revision, e.g. default@-
+  jt.land         command that lands a change in place of jt's rebase; gets the
+                  change id as its last argument
+  jt.main         bookmark "jt promote" moves to a commit that passed the full check
+  jt.setup        command run once in a new lane
+  jt.lane-dir     where lanes are created
+
+Bare "jt" prints the board, like "jt list"; "jt ui" opens the TUI.`
 
 func rootCmd() *cobra.Command {
+	var list listOpts
 	root := &cobra.Command{
 		Use:           "jt",
 		Short:         "task tracker on jj changes",
@@ -48,12 +61,7 @@ func rootCmd() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Args:          cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error {
-			if interactive() {
-				return tui.Run(repo, tui.ScreenBoard, assetTemplate())
-			}
-			return runList(false, false, nil)
-		},
+		RunE:          func(*cobra.Command, []string) error { return list.run() },
 		PersistentPreRunE: func(c *cobra.Command, _ []string) error {
 			if c.Annotations["norepo"] == "1" {
 				return nil
@@ -69,16 +77,17 @@ func rootCmd() *cobra.Command {
 			return nil
 		},
 	}
+	list.flags(root)
 	root.PersistentFlags().BoolVar(&jsonOut, "json", false, "machine-readable result on stdout")
 	root.AddGroup(&cobra.Group{ID: "view", Title: "Viewing:"}, &cobra.Group{ID: "work", Title: "Working a task:"},
 		&cobra.Group{ID: "manage", Title: "Managing tasks:"}, &cobra.Group{ID: "run", Title: "Running agents:"})
 	root.SetHelpCommandGroupID("view")
 	root.SetCompletionCommandGroupID("run")
 	for _, c := range []*cobra.Command{
-		tuiCmd(), listCmd(), jsonCmd(), statusCmd(), showCmd(), evoCmd(), tipCmd(), uiCmd(),
+		tuiCmd(), listCmd(), jsonCmd(), statusCmd(), showCmd(), evoCmd(), tipCmd(), jjuiCmd(),
 		startCmd(), finishCmd(), doneCmd(), blockCmd(), verifyCmd(),
 		newCmd(), setCmd(), needsCmd(), deferCmd(), decideCmd(), reopenCmd(), stripCmd(),
-		nextCmd(), briefCmd(), checkCmd(), reapCmd(), laneCmd(), landCmd(), installCmd(),
+		nextCmd(), briefCmd(), checkCmd(), reapCmd(), laneCmd(), landCmd(), promoteCmd(), fullRunCmd(), installCmd(),
 	} {
 		root.AddCommand(c)
 	}
@@ -257,8 +266,8 @@ func assetTemplate() string { return asset("task_template.jj") }
 
 func tuiCmd() *cobra.Command {
 	return group("view", &cobra.Command{
-		Use:     "tui",
-		Aliases: []string{"t"},
+		Use:     "ui",
+		Aliases: []string{"tui", "t"},
 		Short:   "browse and manage the board",
 		Args:    cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
@@ -303,20 +312,31 @@ func contains(xs []string, x string) bool {
 	return false
 }
 
+// listOpts are the flags of `jt list`, which bare `jt` shares.
+type listOpts struct {
+	all, tree bool
+	statuses  []string
+}
+
+func (o *listOpts) run() error { return runList(o.all, o.tree, o.statuses) }
+
+func (o *listOpts) flags(c *cobra.Command) {
+	c.Flags().BoolVarP(&o.all, "all", "a", false, "include done tasks")
+	c.Flags().BoolVarP(&o.tree, "tree", "t", false, "draw the DAG instead of priority order")
+	c.Flags().StringSliceVar(&o.statuses, "status", nil, "only these statuses")
+	c.RegisterFlagCompletionFunc("status", fixed(core.Statuses...))
+}
+
 func listCmd() *cobra.Command {
-	var all, tree bool
-	var statuses []string
+	var o listOpts
 	c := group("view", &cobra.Command{
 		Use:     "list",
 		Aliases: []string{"ls", "board"},
 		Short:   "print the board, by priority",
 		Args:    cobra.NoArgs,
-		RunE:    func(*cobra.Command, []string) error { return runList(all, tree, statuses) },
+		RunE:    func(*cobra.Command, []string) error { return o.run() },
 	})
-	c.Flags().BoolVarP(&all, "all", "a", false, "include done tasks")
-	c.Flags().BoolVarP(&tree, "tree", "t", false, "draw the DAG instead of priority order")
-	c.Flags().StringSliceVar(&statuses, "status", nil, "only these statuses")
-	c.RegisterFlagCompletionFunc("status", fixed(core.Statuses...))
+	o.flags(c)
 	return c
 }
 
@@ -374,6 +394,21 @@ func statusCmd() *cobra.Command {
 			}
 			picks, _ := b.Next(core.NextOpts{Limit: 1})
 			problems := b.Check()
+			// Finished work still in its lane. An empty task has nothing to land.
+			// No default workspace means there's no line to land in.
+			var unlanded []*core.Task
+			ids, lineErr := repo.Unlanded("")
+			for _, id := range ids {
+				if t := b.ByID[id]; !t.Empty {
+					unlanded = append(unlanded, t)
+				}
+			}
+			var full, fullNext *core.FullRun
+			if repo.Config("jt.verify-full") != "" {
+				if full, fullNext, err = repo.FullStatus(); err != nil {
+					return err
+				}
+			}
 			if jsonOut {
 				out := map[string]any{"problems": problems, "workspaces": b.Workspaces}
 				lanes := map[string][]core.Task{}
@@ -383,13 +418,30 @@ func statusCmd() *cobra.Command {
 					}
 				}
 				out["lanes"] = lanes
+				if lineErr == nil {
+					ids := []string{}
+					for _, t := range unlanded {
+						ids = append(ids, t.ID)
+					}
+					out["unlanded"] = ids
+				}
+				if full != nil {
+					out["verify_full"] = full
+				}
+				if fullNext != nil {
+					out["verify_full_next"] = fullNext
+				}
 				if len(picks) > 0 {
 					out["next"] = picks[0].ID
 				}
 				return printJSON(out)
 			}
 			for _, l := range b.Lanes() {
-				if len(l.Tasks) == 0 || l.Name == "Done" {
+				if l.Name == "Done" {
+					printDone(l.Tasks, unlanded, lineErr == nil)
+					continue
+				}
+				if len(l.Tasks) == 0 {
 					continue
 				}
 				fmt.Printf("%s (%d)\n", style("1", l.Name), len(l.Tasks))
@@ -402,7 +454,11 @@ func statusCmd() *cobra.Command {
 					continue
 				}
 				for _, t := range l.Tasks {
-					fmt.Println("  " + taskLine(t))
+					line := "  " + taskLine(t)
+					if t.Status == "testing" && slices.Contains(unlanded, t) {
+						line += " " + style("36", "(in its lane, not landed)")
+					}
+					fmt.Println(line)
 					if f := t.Msg.ParseFork(); f != nil && t.Status == "blocked" {
 						fmt.Println("    ? " + strings.ReplaceAll(f.Question, "\n", " "))
 					}
@@ -412,6 +468,11 @@ func statusCmd() *cobra.Command {
 				fmt.Println(style("1", "Problems"))
 				for _, p := range problems {
 					fmt.Printf("  %s %s %s: %s\n", p.Level, idStr(p.ID), p.Kind, p.Detail)
+				}
+			}
+			for _, run := range []*core.FullRun{full, fullNext} {
+				if run != nil {
+					fmt.Println(style("1", "Full check") + " " + fullLine(run))
 				}
 			}
 			fmt.Printf("%s", style("1", "Workspaces"))
@@ -426,6 +487,59 @@ func statusCmd() *cobra.Command {
 			return nil
 		},
 	})
+}
+
+// printDone tells finished work still in its lane from what has landed.
+func printDone(done, unlanded []*core.Task, haveLine bool) {
+	if !haveLine {
+		return
+	}
+	var waiting, landed []string
+	for _, t := range done {
+		switch {
+		case slices.Contains(unlanded, t):
+			waiting = append(waiting, "  "+taskLine(t))
+		case !t.Empty:
+			landed = append(landed, t.ID)
+		}
+	}
+	if len(waiting) > 0 {
+		fmt.Printf("%s (%d)\n%s\n", style("1", "Done, in its lane (not landed)"), len(waiting), strings.Join(waiting, "\n"))
+	}
+	if len(landed) > 0 {
+		fmt.Printf("%s (%d)\n  %s\n", style("1", "Landed"), len(landed), strings.Join(landed, " "))
+	}
+}
+
+// fullLine is a full check on one line, plus what a person needs to act on it.
+func fullLine(run *core.FullRun) string {
+	code := map[string]string{core.FullPassed: "32", core.FullFailed: "31", core.FullError: "31", core.FullInterrupted: "31"}[run.Status]
+	if code == "" {
+		code = "34"
+	}
+	s := style(code, run.Status) + " on " + idStr(run.ID) + " " + run.Summary
+	switch run.Status {
+	case core.FullRunning:
+		s += " (since " + run.Started.Local().Format("15:04")
+		if run.Log != "" { // none while its workspace is being set up
+			s += ", log " + run.Log
+		}
+		s += ")"
+	case core.FullPassed:
+		s += fmt.Sprintf(" (%ds)", run.Seconds)
+	case core.FullFailed:
+		s += fmt.Sprintf(" (exit %d, %ds, log %s)", run.Exit, run.Seconds, run.Log)
+		if run.FiledErr != "" {
+			s += "\n  could not file it as a task: " + run.FiledErr
+		} else {
+			s += "\n  filed as " + idStr(run.FiledAs)
+		}
+	case core.FullError:
+		s += "\n  could not run: " + strings.ReplaceAll(run.Error, "\n", "\n  ")
+	case core.FullInterrupted:
+		s += ": its process is gone; `jt verify --full` starts it again"
+	}
+	return s
 }
 
 func showCmd() *cobra.Command {
@@ -523,14 +637,13 @@ func tipCmd() *cobra.Command {
 			return err
 		},
 	})
-	c.Flags().StringVar(&base, "base", "", "another workspace's tip")
+	c.Flags().StringVar(&base, "base", "", "tip of this workspace or revision (default jt.base, else this workspace)")
 	return c
 }
 
-func uiCmd() *cobra.Command {
+func jjuiCmd() *cobra.Command {
 	return group("view", &cobra.Command{
-		Use:                "ui [jjui args]",
-		Aliases:            []string{"jjui"},
+		Use:                "jjui [jjui args]",
 		Short:              "browse the task graph in jjui",
 		DisableFlagParsing: true,
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -560,7 +673,7 @@ overrides that. Starting your own task again is a no-op.`,
 	})
 	c.Flags().BoolVar(&o.Force, "force", false, "skip the claim checks")
 	c.Flags().BoolVar(&o.NoRebase, "no-rebase", false, "work it where it sits")
-	c.Flags().StringVar(&o.Base, "base", "", "build on this workspace's tip (for parallel lanes)")
+	c.Flags().StringVar(&o.Base, "base", "", "build on the tip of this workspace or revision (default jt.base, else this workspace)")
 	c.Flags().StringVar(&o.In, "in", "", "refuse unless run from this workspace")
 	return c
 }
@@ -624,7 +737,7 @@ func blockCmd() *cobra.Command {
 
 func verifyCmd() *cobra.Command {
 	var set string
-	var force, passed bool
+	var force, passed, full bool
 	c := group("work", &cobra.Command{
 		Use:   "verify",
 		Short: "run the repo's verify command, reporting only pass or the failure tail",
@@ -634,7 +747,10 @@ before "jt finish" costs nothing extra; --force runs it anyway.
 
 --passed records the current tree as passed without running anything. It is for
 the verify command to call as its last step (reached only when everything before
-it passed), so running that command directly counts too.`,
+it passed), so running that command directly counts too.
+
+--full starts jt.verify-full on the landed tip instead, in the background, as "jt
+land" does by itself. "jt status" shows how it went.`,
 		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			if set != "" {
@@ -642,6 +758,9 @@ it passed), so running that command directly counts too.`,
 			}
 			if passed {
 				return repo.MarkPassed()
+			}
+			if full {
+				return startFull("", "")
 			}
 			rep, err := repo.Verify(force)
 			if err != nil {
@@ -656,7 +775,9 @@ it passed), so running that command directly counts too.`,
 	})
 	c.Flags().StringVar(&set, "set", "", "store the command in this repo's jj config (jt.verify)")
 	c.Flags().BoolVar(&force, "force", false, "run even if this tree already passed")
+	c.Flags().BoolVar(&full, "full", false, "start the full check (jt.verify-full) on the landed tip, in the background")
 	c.Flags().BoolVar(&passed, "passed", false, "record this tree as passed, without running (for the verify command's last step)")
+	c.MarkFlagsMutuallyExclusive("full", "passed", "set")
 	return c
 }
 
@@ -690,7 +811,7 @@ func newCmd() *cobra.Command {
 	c.Flags().StringVarP(&o.Priority, "priority", "p", "", "P0..P3")
 	c.Flags().StringVarP(&o.Scope, "scope", "s", "", "files it should touch")
 	c.Flags().StringArrayVarP(&o.Blockers, "blocked-by", "b", nil, "blocking task (repeatable)")
-	c.Flags().StringArrayVar(&o.Parents, "parent", nil, "parent revision (repeatable)")
+	c.Flags().StringArrayVar(&o.Parents, "parent", nil, "parent revision (repeatable; default the tip of jt.base, else of this workspace)")
 	c.Flags().StringVar(&o.Body, "body", "", `detail, "-" for stdin`)
 	c.RegisterFlagCompletionFunc("priority", fixed(core.Priorities...))
 	c.RegisterFlagCompletionFunc("blocked-by", completeTasks)

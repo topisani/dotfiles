@@ -65,7 +65,6 @@ setup::fedora() {
     echo "priority=1" | sudo tee -a /etc/yum.repos.d/_copr:copr.fedorainfracloud.org:yalter:niri-git.repo
     sudo dnf install niri
 
-    systemctl --user add-wants niri.service battery-monitor.service
     systemctl --user add-wants niri.service swayidle.service
     systemctl --user add-wants niri.service swaybg.service
     systemctl --user add-wants niri.service xsettingsd.service

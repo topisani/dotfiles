@@ -42,7 +42,9 @@ These are code, not conventions, so don't re-check them by hand:
 
 Set the repo up once: `jt verify --set "<command>"`, and if a fresh workspace
 needs dependencies, `jj config set --repo jt.setup "<install command>"`. Without
-`jt.verify`, workers fall back to whatever `CLAUDE.md` says, unenforced.
+`jt.verify`, workers fall back to whatever `CLAUDE.md` says, unenforced. `jt
+--help` lists the other per-repo settings (project rules in the brief, a full
+check after landing, a custom landing command, a default base).
 
 ## Main loop
 
@@ -69,6 +71,11 @@ its own commit, a prep commit under it) and lists any conflicted commits, so
 don't follow it with `jj log` templates or move side commits by hand. A conflict
 in the landed line is a worker's job: `jt set <id> note=-` with what conflicts,
 reopen, re-dispatch. Resolve it yourself only when it's a few lines.
+
+With `jt.verify-full` set, `jt land` starts the full check in the background: don't
+wait for it. `jt status` shows the result, and a failure turns up on the board as a
+P0. `jt promote` moves the `jt.main` bookmark, if set, to the last commit that passed.
+
 Batch design questions up front before a long stretch; mid-run they go on the task
 (`jt block`) and don't stop other work. New input mid-run gets filed with a
 priority and doesn't preempt the current task unless it's urgent (`-p P0`).
@@ -86,7 +93,8 @@ Agent prompt:  Run `jt brief <id> --lane <lane from jt lane --free> --base defau
 
 The brief creates the lane if needed and carries the task body, the working rules,
 and the return format, so none of that passes through your context. `--base
-default` builds the task on your line, including everything already landed.
+default` builds the task on your line, including everything already landed. If the
+repo sets `jt.base`, leave `--base` off: it would override that.
 
 - **Keep the prompt to the brief line.** Context the worker needs (which docs or
   commit messages matter, constraints, what's running in other lanes) belongs in
