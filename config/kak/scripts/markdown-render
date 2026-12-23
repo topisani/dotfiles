@@ -1,0 +1,206 @@
+#!/usr/bin/env perl
+# Usage: markdown-render <timestamp> <window-range> <max-width> <tabstop> <selections> < buffer
+#
+# Prints the kakoune commands setting `markdown_faces` and `markdown_glyphs`.
+# <selections> is a list of `anchor,cursor` line numbers, whose lines are left
+# raw. <window-range> is %val{window_range}; only the lines around it are
+# rendered, since kakoune parses every range on each redraw. See config/markdown.kak
+use strict;
+use warnings;
+use utf8;
+
+my ($timestamp, $window_range, $width, $tabstop, $selections) = @ARGV;
+my ($top, undef, $height, $window_width) = split ' ', $window_range;
+my ($first, $last) = ($top + 1 - $height, $top + 1 + 2 * $height);
+binmode STDOUT, ':utf8';
+
+my %raw;
+for (split ' ', $selections) {
+    my ($from, $to) = sort { $a <=> $b } split /,/;
+    $raw{$_} = 1 for $from .. $to;
+}
+
+my (@faces, @glyphs);
+my $nr = 0;
+
+# Kakoune wants byte columns, so lines are kept as bytes and all offsets below
+# are byte offsets.
+sub visible { $nr >= $first && $nr <= $last }
+
+sub face {
+    my ($from, $to, $face) = @_;
+    return unless visible();
+    push @faces, sprintf("'%d.%d,%d.%d|%s'", $nr, $from + 1, $nr, $to, $face) if $to > $from;
+}
+
+# Kakoune's wrap highlighter can't split replacement text, and loops forever if
+# a piece doesn't fit on a line. The window can shrink before we get to render
+# again, so long text must always be made up of small pieces.
+sub markup {
+    my ($face, $text) = @_;
+    return join '', map { "{$face}$_" } $text =~ /.{1,4}/g;
+}
+
+sub glyph {
+    my ($from, $to, $face, $text) = @_;
+    return if $raw{$nr} || !visible();
+    push @glyphs, sprintf("'%d.%d,%d.%d|%s'", $nr, $from + 1, $nr, $to, markup($face, $text));
+}
+
+sub display_width {
+    my ($text) = @_;
+    utf8::decode($text);
+    my $col = 0;
+    for (split //, $text) {
+        $col += $_ eq "\t" ? $tabstop - $col % $tabstop
+              : /\p{East_Asian_Width=Wide}|\p{East_Asian_Width=Fullwidth}/ ? 2 : 1;
+    }
+    return $col;
+}
+
+# Give a code line a background, extended to the full text width
+sub code_line {
+    my ($line) = @_;
+    return unless visible();
+    my $len = length $line;
+    face(0, $len + 1, 'MarkdownCodeBlock');
+    # Insert after the newline, so the cursor stays next to the text at the end
+    # of the line. The newline itself takes up a cell.
+    my $pad = $width - display_width($line) - 1;
+    push @glyphs, sprintf("'%d.%d+0|%s'", $nr, $len + 2, markup('MarkdownCodeBlock', ' ' x $pad)) if $pad > 0;
+}
+
+sub table_line {
+    my ($line) = @_;
+    if ($line =~ /^\s*\|?[\s:|-]*-[\s:|-]*$/) {
+        my $last = length($line =~ s/\s+$//r) - 1;
+        while ($line =~ /([|-]+)/g) {
+            my ($from, $to, $text) = ($-[1], $+[1], $1);
+            my $i = $from;
+            my $out = join '', map {
+                my $at = $i++;
+                $_ eq '-' ? '─' : substr($line, 0, $at) !~ /\S/ ? '├' : $at == $last ? '┤' : '┼'
+            } split //, $text;
+            glyph($from, $to, 'MarkdownTable', $out);
+        }
+        return;
+    }
+    # Skip escaped pipes
+    glyph($-[1], $+[1], 'MarkdownTable', '│') while $line =~ /(?<!\\)(\|)/g;
+}
+
+my @lines = <STDIN>;
+chomp @lines;
+
+# Leave room for the line number and git gutters
+my $available = $window_width - 5 - length(scalar @lines);
+$width = $available if $available < $width;
+# wrap also needs some slack to keep the last piece on the same line
+$width -= 4;
+
+my @bullets = ('•', '◦', '▪');
+my $fence;                  # regex closing the current fenced block
+my $front_matter = 0;
+my $in_list = 0;
+my $in_table = 0;
+my $in_indented = 0;
+my $prev_blank = 1;
+my @indents;                # indentation of the enclosing list items
+
+for my $line (@lines) {
+    $nr++;
+
+    if ($nr == 1 && $line =~ /^---\s*$/ && grep { /^(---|\.\.\.)\s*$/ } @lines[1 .. $#lines]) {
+        $front_matter = 1;
+        next;
+    }
+    if ($front_matter) {
+        $front_matter = 0 if $line =~ /^(---|\.\.\.)\s*$/;
+        next;
+    }
+
+    if (defined $fence) {
+        code_line($line);
+        if ($line =~ $fence) {
+            face(0, length $line, 'MarkdownMarkup');
+            undef $fence;
+        }
+        $prev_blank = 0;
+        next;
+    }
+    if ($line =~ /^\s*(?:[-*+]\s+|\d+[.)]\s+)?(`{3,}(?=[^`]*$)|~{3,})/) {
+        my ($char, $count) = (substr($1, 0, 1), length $1);
+        $fence = qr/^\s*\Q$char\E{$count,}\s*$/;
+        code_line($line);
+        $in_table = $in_indented = 0;
+        next;
+    }
+
+    if ($line =~ /^\s*$/) {
+        $prev_blank = 1;
+        $in_table = 0;
+        next;
+    }
+
+    # A list ends at the first unindented line following a blank one
+    my $is_item = $line =~ /^\s*(?:[-*+]|\d+[.)])\s/;
+    if ($prev_blank && $line =~ /^\S/ && !$is_item) {
+        $in_list = 0;
+        @indents = ();
+    }
+
+    if (!$in_list && ($prev_blank || $in_indented) && $line =~ /^(?: {4}|\t)/) {
+        $in_indented = 1;
+        $prev_blank = 0;
+        code_line($line);
+        next;
+    }
+    $in_indented = 0;
+
+    # Rules. Without a blank line before it, --- is a setext heading.
+    if ($line =~ /^ {0,3}(?:(?:\*\s*){3,}|(?:_\s*){3,}|(?:-\s*){3,})$/ && ($prev_blank || $line !~ /^\s*-+\s*$/)) {
+        glyph(0, length $line, 'MarkdownRule', '─' x ($width - 1));
+        $prev_blank = 1;
+        next;
+    }
+
+    # A table starts with a header, followed by a delimiter row
+    if (!$in_table && $line =~ /\|/) {
+        my $next = $lines[$nr] // '';
+        $in_table = $next =~ /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/ && $next =~ /\|/;
+    }
+    $in_table = 0 if $line !~ /\|/;
+    if ($in_table) {
+        table_line($line);
+        $prev_blank = 0;
+        next;
+    }
+
+    # Quotes, which can contain lists
+    my $pos = 0;
+    if ($line =~ /^\s{0,3}(?:>\s?)+/) {
+        $pos = $+[0];
+        my $prefix = substr($line, 0, $pos);
+        glyph($-[0], $+[0], 'MarkdownQuoteBar', '▎') while $prefix =~ />/g;
+    }
+
+    if (substr($line, $pos) =~ /^(\s*)([-*+]|\d+[.)])\s+(\[[ xX]\](?=\s))?/) {
+        my ($indent, $marker) = (display_width($1), $2);
+        my $marker_at = $pos + $-[2];
+        my ($box_from, $box_to) = defined $3 ? ($pos + $-[3], $pos + $+[3]) : ();
+        $in_list = 1;
+        pop @indents while @indents && $indents[-1] >= $indent;
+        my $depth = @indents;
+        push @indents, $indent;
+
+        glyph($marker_at, $marker_at + 1, 'bullet', $bullets[$depth % @bullets]) if $marker !~ /\d/;
+        if (defined $box_from && substr($line, $box_from + 1, 1) ne ' ') {
+            face($box_to, length $line, 'MarkdownDone');
+            glyph($box_from, $box_to, 'ts_markup_list_checked', '[✓]');
+        }
+    }
+    $prev_blank = 0;
+}
+
+print "set-option window markdown_faces $timestamp @faces\n";
+print "set-option window markdown_glyphs $timestamp @glyphs\n";

@@ -360,9 +360,7 @@ filetype-hook jj-describe %{
   set buffer autowrap_column 72
 }
 
-filetype-hook markdown %{
-  add-highlighter window/ wrap -word -width 100
-}
+load-conf markdown
 
 filetype-hook typst %{
   set window comment_line '//'

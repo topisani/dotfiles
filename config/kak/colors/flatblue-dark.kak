@@ -12,6 +12,7 @@ evaluate-commands %sh{
     bg3="rgb:323037"
     bg4="rgb:2d334e"
     float_bg="rgb:06070d"
+    bg_code="rgb:121524"
 
     fg0="rgb:ffffdf"
     # fg="rgb:fdf4d1" # Softer variant

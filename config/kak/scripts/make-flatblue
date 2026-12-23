@@ -11,12 +11,18 @@ sed 's/, */,/g;s/ *+/+/' <<EOF
 face global title                       $green,                default       +b
 face global header                      $blue_light,                 default       +b
 face global bold                        $fg,                   default       +b
-face global italic                      $fg3,                  default       +i
+face global italic                      $fg,                  default       +i
 face global mono                        $fg3,                  default
 face global block                       $fg2,                  default
 face global link                        $blue,                 default
 face global bullet                      $purple,               default
 face global list                        $purple,               default
+face global MarkdownCodeBlock           default,               $bg_code
+face global MarkdownMarkup              $gray,                 default
+face global MarkdownTable               $gray,                 default
+face global MarkdownRule                $gray,                 default
+face global MarkdownQuoteBar            $blue,                 default
+face global MarkdownDone                $gray,                 default
 
 face global Reference                   $fg,               default       +b
 face global PrimarySelection            default,           $(alpha $blue_light 30)
@@ -257,24 +263,24 @@ set-face global ts_markup_bold                  "bold"
 set-face global ts_markup_heading               "header"
 set-face global ts_markup_heading_1             "title"
 set-face global ts_markup_heading_2             "header"
-set-face global ts_markup_heading_3             "+i@header"
-set-face global ts_markup_heading_4             "+i@header"
-set-face global ts_markup_heading_5             "+i@header"
-set-face global ts_markup_heading_6             "+i@header"
+set-face global ts_markup_heading_3             "$aqua+b"
+set-face global ts_markup_heading_4             "$purple_light+b"
+set-face global ts_markup_heading_5             "$fg2+b"
+set-face global ts_markup_heading_6             "$fg3+b"
 set-face global ts_markup_heading_marker        "comment"
 set-face global ts_markup_italic                "italic"
 set-face global ts_markup_list_checked          "$green"
 set-face global ts_markup_list_numbered         "list"
 set-face global ts_markup_list_unchecked        "list"
 set-face global ts_markup_list_unnumbered       "bullet"
-set-face global ts_markup_link_label            "$green_dark+b"
-set-face global ts_markup_link_url              "$aqua_dark+u"
-set-face global ts_markup_link_uri              "$aqua_dark+u"
-set-face global ts_markup_link_text             "$green_dark+b"
+set-face global ts_markup_link_label            "$blue_light"
+set-face global ts_markup_link_url              "$gray"
+set-face global ts_markup_link_uri              "$gray"
+set-face global ts_markup_link_text             "$blue_light+u"
 set-face global ts_markup_quote                 "block"
 set-face global ts_markup_raw                   "mono"
 set-face global ts_markup_raw_block             "mono"
-set-face global ts_markup_raw_inline            "$fg3,$bg3"
+set-face global ts_markup_raw_inline            "$aqua,$bg_code"
 set-face global ts_markup_strikethrough         "+s@comment"
 set-face global ts_namespace                    "module"
 set-face global ts_operator                     "operator"
